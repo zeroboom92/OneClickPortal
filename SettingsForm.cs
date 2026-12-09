@@ -40,7 +40,6 @@ internal sealed class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
-        ClientSize = new Size(410, 609);
         BackColor = Color.White;
         ForeColor = Color.FromArgb(34, 40, 50);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -326,7 +325,7 @@ internal sealed class SettingsForm : Form
 
         foreach (Control control in Controls)
             if (control.Top >= 440) control.Top += 160;
-        ClientSize = new Size(ClientSize.Width, ClientSize.Height + 160);
+        ClientSize = new Size(410, saveButton.Bottom + 6);
         AutoScroll = true;
 
         AcceptButton = saveButton;
@@ -421,23 +420,23 @@ internal sealed class SettingsForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        FitWithinWorkingArea();
+        FitWithinWorkingArea(Screen.FromControl(this).WorkingArea);
     }
 
-    private void FitWithinWorkingArea()
+    private void FitWithinWorkingArea(Rectangle workingArea)
     {
-        // At a high display scale the full settings page may exceed the screen.
-        // Keep its complete content scrollable, including the save/cancel buttons.
-        var workingArea = Screen.FromControl(this).WorkingArea;
-        var margin = (int)Math.Round(12 * DeviceDpi / 96F);
-        var maximumHeight = Math.Max(1, workingArea.Height - margin * 2);
-        var contentBottom = Controls.Cast<Control>().Select(control => control.Bottom).DefaultIfEmpty(0).Max();
-        var contentHeight = Math.Max(ClientSize.Height, contentBottom + (int)Math.Round(6 * DeviceDpi / 96F));
-        AutoScrollMinSize = new Size(0, contentHeight);
-        if (Height <= maximumHeight) return;
+        var margin = LogicalToDeviceUnits(12);
         var frameHeight = Height - ClientSize.Height;
-        ClientSize = new Size(ClientSize.Width, Math.Max(1, maximumHeight - frameHeight));
-        Top = workingArea.Top + margin;
+        var maximumHeight = Math.Max(1, workingArea.Height - 2 * margin);
+        // Windows can cap a top-level window when its handle is created. Size its
+        // scrollable page from the laid-out controls even if the viewport is smaller.
+        var contentBottom = Controls.Cast<Control>().Max(control => control.Bottom) - AutoScrollPosition.Y;
+        var contentHeight = contentBottom + LogicalToDeviceUnits(6);
+        AutoScrollMinSize = new Size(0, contentHeight);
+        // Resize the outer height only. The vertical scrollbar changes the client
+        // width; assigning that width back can introduce a horizontal scrollbar.
+        Height = Math.Min(contentHeight + frameHeight, maximumHeight);
+        if (contentHeight + frameHeight > maximumHeight) Top = workingArea.Top + margin;
     }
 
     private static string GetDisplayVersion()

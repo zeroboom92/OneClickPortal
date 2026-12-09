@@ -83,6 +83,16 @@ internal static class Program
     private static SettingsForm DefaultForm() => new(false, true, false, false,
         EducationOfficeCatalog.Default.Code, 85, PortalDisplayMode.FloatingWindow);
 
+    private static void Fit(SettingsForm form, Rectangle workArea)
+    {
+        typeof(SettingsForm).GetMethod("FitWithinWorkingArea", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(form, [workArea]);
+        form.PerformLayout();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
     [STAThread]
     private static void Main()
     {
@@ -177,8 +187,11 @@ internal static class Program
                     $"The checkbox or its explanation is clipped or overlaps another control: option={option.Bounds}, description={description.Bounds}, panel={option.Parent.ClientRectangle}, preferred={description.GetPreferredSize(new Size(description.Width, 0))}.");
                 var opacity = controls.OfType<TrackBar>().Single();
                 Check(option.Parent.Bottom < opacity.Top, "The added option overlaps the opacity controls.");
-                Check(defaults.Controls.Cast<Control>().All(control => defaults.ClientRectangle.Contains(control.Bounds)),
-                    "The full settings content extends below the normal client area.");
+                typeof(SettingsForm).GetMethod("OnLoad", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(defaults, [EventArgs.Empty]);
+                Check(defaults.Height <= Screen.FromControl(defaults).WorkingArea.Height
+                    && defaults.Controls.Cast<Control>().All(control => defaults.DisplayRectangle.Contains(control.Bounds)),
+                    "The real settings window extends past its monitor or its scrollable content.");
                 option.Checked = true;
                 Check(defaults.NiceApprovalMenuEnabled, "The settings property did not reflect a user's checkbox change.");
                 defaults.DialogResult = DialogResult.Cancel;
@@ -196,35 +209,51 @@ internal static class Program
                 Check(!AppPreferences.IsNiceApprovalMenuEnabled(), "The settings form wrote preferences before its owner accepted the result.");
             }
 
-            foreach (var scale in new[] { 1.5F, 2F })
+            // A child window can model a spacious monitor even on a small CI desktop.
+            using (var roomy = DefaultForm())
+            {
+                roomy.TopLevel = false;
+                _ = roomy.Handle;
+                Fit(roomy, new Rectangle(0, 0, 1920, 1080));
+                Check(!roomy.VerticalScroll.Visible
+                    && roomy.Controls.Cast<Control>().All(control => roomy.ClientRectangle.Contains(control.Bounds)),
+                    "The full settings content extends below the normal client area.");
+            }
+
+            foreach (var (scale, height) in new[] { (1F, 768), (1F, 600), (1.5F, 768), (2F, 768) })
             {
                 using var scaled = DefaultForm();
+                var workArea = new Rectangle(0, 10, 1280, height);
                 _ = scaled.Handle;
                 scaled.Scale(new SizeF(scale, scale));
+                scaled.MaximumSize = workArea.Size;
                 scaled.PerformLayout();
                 var controls = Descendants(scaled).ToArray();
+                foreach (var control in controls) _ = control.Handle;
                 var option = controls.OfType<CheckBox>().Single(control => control.Text == "나이스 결재 선택 메뉴 사용");
                 var description = controls.OfType<Label>().Single(control => control.Text == "결재 버튼에서 에듀파인·나이스를 선택합니다.");
                 Check(option.Parent!.ClientRectangle.Contains(option.Bounds)
                     && description.Parent!.ClientRectangle.Contains(description.Bounds) && option.Bottom <= description.Top,
                     "The scaled option is clipped or overlaps its explanation.");
-                typeof(SettingsForm).GetMethod("FitWithinWorkingArea", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(scaled, null);
-                scaled.PerformLayout();
-                var workingArea = Screen.FromControl(scaled).WorkingArea;
-                Check(scaled.Height <= workingArea.Height && scaled.AutoScroll,
-                    "The scaled settings window extends beyond the working area or cannot scroll.");
-                if (scaled.AutoScrollMinSize.Height > scaled.ClientSize.Height)
-                {
-                    // A hidden form has no interactive scroll position. Verify the real
-                    // scroll range covers the complete page without showing or focusing it.
-                    var maximumScroll = scaled.AutoScrollMinSize.Height - scaled.ClientSize.Height;
-                    Check(scaled.VerticalScroll.Visible
-                        && scaled.VerticalScroll.Maximum - scaled.VerticalScroll.LargeChange + 1 >= maximumScroll,
-                        "The scaled form did not expose enough vertical scroll range.");
-                    foreach (var button in controls.OfType<Button>().Where(button => button.DialogResult is DialogResult.OK or DialogResult.Cancel))
-                        Check(button.Top - maximumScroll >= 0 && button.Bottom - maximumScroll <= scaled.ClientSize.Height,
-                            $"Save or cancel is outside the scaled settings scroll range: scale={scale}, button={button.Bounds}, client={scaled.ClientSize}, minimum={scaled.AutoScrollMinSize}.");
-                }
+                Fit(scaled, workArea);
+                Check(scaled.Top >= workArea.Top && scaled.Bottom <= workArea.Bottom
+                    && scaled.AutoScroll && scaled.VerticalScroll.Visible && !scaled.HorizontalScroll.Visible
+                    && scaled.Controls.Cast<Control>().All(control => scaled.DisplayRectangle.Contains(control.Bounds)),
+                    $"Content or scroll range outside work area at {height}px / {scale}x: form={scaled.Bounds}, client={scaled.ClientSize}, page={scaled.DisplayRectangle}, scroll={scaled.VerticalScroll.Visible}, outside={string.Join(", ", scaled.Controls.Cast<Control>().Where(c => !scaled.DisplayRectangle.Contains(c.Bounds)).Select(c => c.GetType().Name + c.Bounds))}.");
+                var educationOption = controls.OfType<CheckBox>().Single(c => c.Text == "교데통 알림 받기 (전북)");
+                var initialOptionPosition = scaled.PointToClient(educationOption.PointToScreen(Point.Empty));
+                Check(scaled.ClientRectangle.Contains(initialOptionPosition), "The regional option is not visible at the start of the page.");
+                // Send scrollbar commands only to this hidden test window. Ensure
+                // Windows actually brings both buttons into the viewport and back out.
+                SendMessage(scaled.Handle, 0x115, new IntPtr(7), IntPtr.Zero); // WM_VSCROLL, SB_BOTTOM
+                var actions = controls.OfType<Button>().Where(b => b.DialogResult is DialogResult.OK or DialogResult.Cancel).ToArray();
+                Check(actions.Length == 2 && scaled.AutoScrollPosition.Y < 0
+                    && actions.All(button => scaled.ClientRectangle.Contains(button.Bounds)),
+                    $"Save or cancel is unreachable after scrolling at {height}px / {scale}x: scroll={scaled.AutoScrollPosition}, page={scaled.DisplayRectangle}, client={scaled.ClientSize}, maximum={scaled.VerticalScroll.Maximum}, buttons={string.Join(", ", actions.Select(b => b.Bounds))}.");
+                SendMessage(scaled.Handle, 0x115, new IntPtr(6), IntPtr.Zero); // WM_VSCROLL, SB_TOP
+                Check(scaled.AutoScrollPosition.Y == 0
+                    && scaled.PointToClient(educationOption.PointToScreen(Point.Empty)) == initialOptionPosition,
+                    "The page did not scroll back to its initial position.");
             }
             Check(RealValueSnapshot() == realBefore, "Settings probe modified the real application preference.");
             Console.WriteLine("PASS: legacy settings ignored without migration, actual preference and routing handler, missing and invalid default off, explicit on and off persist, isolated registry, actual opt-in checkbox, no form persistence, scaled layout, scrollable save and cancel");
