@@ -90,6 +90,58 @@ internal static class Program
         form.PerformLayout();
     }
 
+    private static void CheckPage(SettingsForm form, Rectangle workArea, string scenario)
+    {
+        var children = form.Controls.Cast<Control>().ToArray();
+        var controls = Descendants(form).ToArray();
+        foreach (var control in controls) _ = control.Handle;
+        form.PerformLayout();
+
+        // Derive the natural size from the actual controls, independently of the
+        // scroll extent chosen by the form. Include its footer padding and window margins.
+        int Pixels(int logical) => (int)Math.Round(logical * form.DeviceDpi / 96F);
+        var contentHeight = children.Max(c => c.Bottom) - form.AutoScrollPosition.Y + Pixels(6);
+        var contentWidth = children.Max(c => c.Right) - form.AutoScrollPosition.X;
+        var frameHeight = form.Height - form.ClientSize.Height;
+        var requiredHeight = contentHeight + frameHeight + 2 * Pixels(12);
+        var actions = controls.OfType<Button>().Where(b => b.DialogResult is DialogResult.OK or DialogResult.Cancel).ToArray();
+        string Details() => $"{scenario}: work={workArea}, form={form.Bounds}, client={form.ClientRectangle}, "
+            + $"display={form.DisplayRectangle}, dpi={form.DeviceDpi}, contentHeight={contentHeight}, "
+            + $"frameHeight={frameHeight}, requiredHeight={requiredHeight}, minScroll={form.AutoScrollMinSize}, "
+            + $"scroll={form.AutoScrollPosition}, vertical={form.VerticalScroll.Visible}, horizontal={form.HorizontalScroll.Visible}, "
+            + $"range={form.VerticalScroll.Maximum}/{form.VerticalScroll.LargeChange}, buttons={string.Join(", ", actions.Select(b => b.Bounds))}";
+
+        Check(actions.Length == 2 && form.Height <= workArea.Height && form.AutoScroll
+            && children.All(c => form.DisplayRectangle.Contains(c.Bounds)), "Window or virtual page is clipped: " + Details());
+        if (contentWidth + form.Width - form.ClientSize.Width <= workArea.Width)
+            Check(!form.HorizontalScroll.Visible, "Unexpected horizontal scrollbar: " + Details());
+
+        if (requiredHeight <= workArea.Height)
+        {
+            Check(!form.VerticalScroll.Visible && children.All(c => form.ClientRectangle.Contains(c.Bounds)),
+                "The full page should fit without scrolling: " + Details());
+            return;
+        }
+
+        Check(form.Top >= workArea.Top && form.Bottom <= workArea.Bottom && form.VerticalScroll.Visible
+            && form.VerticalScroll.Maximum - form.VerticalScroll.LargeChange + 1 >= contentHeight - form.ClientSize.Height,
+            "The page needs a usable vertical scrollbar: " + Details());
+        var educationOption = controls.OfType<CheckBox>().Single(c => c.Text == "교데통 알림 받기 (전북)");
+        var start = form.PointToClient(educationOption.PointToScreen(Point.Empty));
+        Check(form.ClientRectangle.Contains(start), "The regional option is unreachable at the top: " + Details());
+
+        // Move only this hidden test window's own scrollbar. The displayed positions
+        // of the real controls must change at the bottom and be restored at the top.
+        SendMessage(form.Handle, 0x115, new IntPtr(7), IntPtr.Zero); // WM_VSCROLL, SB_BOTTOM
+        if (form.HorizontalScroll.Visible) SendMessage(form.Handle, 0x114, new IntPtr(7), IntPtr.Zero); // WM_HSCROLL, SB_RIGHT
+        Check(form.AutoScrollPosition.Y < 0 && actions.All(b => form.ClientRectangle.Contains(b.Bounds)),
+            "Save or cancel is unreachable after scrolling: " + Details());
+        SendMessage(form.Handle, 0x115, new IntPtr(6), IntPtr.Zero); // WM_VSCROLL, SB_TOP
+        if (form.HorizontalScroll.Visible) SendMessage(form.Handle, 0x114, new IntPtr(6), IntPtr.Zero); // WM_HSCROLL, SB_LEFT
+        Check(form.AutoScrollPosition.Y == 0 && form.PointToClient(educationOption.PointToScreen(Point.Empty)) == start,
+            "The page did not return to the top: " + Details());
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
@@ -189,9 +241,7 @@ internal static class Program
                 Check(option.Parent.Bottom < opacity.Top, "The added option overlaps the opacity controls.");
                 typeof(SettingsForm).GetMethod("OnLoad", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .Invoke(defaults, [EventArgs.Empty]);
-                Check(defaults.Height <= Screen.FromControl(defaults).WorkingArea.Height
-                    && defaults.Controls.Cast<Control>().All(control => defaults.DisplayRectangle.Contains(control.Bounds)),
-                    "The real settings window extends past its monitor or its scrollable content.");
+                CheckPage(defaults, Screen.FromControl(defaults).WorkingArea, "native monitor / actual OnLoad");
                 option.Checked = true;
                 Check(defaults.NiceApprovalMenuEnabled, "The settings property did not reflect a user's checkbox change.");
                 defaults.DialogResult = DialogResult.Cancel;
@@ -209,51 +259,23 @@ internal static class Program
                 Check(!AppPreferences.IsNiceApprovalMenuEnabled(), "The settings form wrote preferences before its owner accepted the result.");
             }
 
-            // A child window can model a spacious monitor even on a small CI desktop.
-            using (var roomy = DefaultForm())
-            {
-                roomy.TopLevel = false;
-                _ = roomy.Handle;
-                Fit(roomy, new Rectangle(0, 0, 1920, 1080));
-                Check(!roomy.VerticalScroll.Visible
-                    && roomy.Controls.Cast<Control>().All(control => roomy.ClientRectangle.Contains(control.Bounds)),
-                    "The full settings content extends below the normal client area.");
-            }
-
             foreach (var (scale, height) in new[] { (1F, 768), (1F, 600), (1.5F, 768), (2F, 768) })
             {
                 using var scaled = DefaultForm();
-                var workArea = new Rectangle(0, 10, 1280, height);
                 _ = scaled.Handle;
+                var nativeArea = Screen.FromControl(scaled).WorkingArea;
+                var workArea = new Rectangle(nativeArea.X, nativeArea.Y, nativeArea.Width, Math.Min(height, nativeArea.Height));
                 scaled.Scale(new SizeF(scale, scale));
                 scaled.MaximumSize = workArea.Size;
                 scaled.PerformLayout();
                 var controls = Descendants(scaled).ToArray();
-                foreach (var control in controls) _ = control.Handle;
                 var option = controls.OfType<CheckBox>().Single(control => control.Text == "나이스 결재 선택 메뉴 사용");
                 var description = controls.OfType<Label>().Single(control => control.Text == "결재 버튼에서 에듀파인·나이스를 선택합니다.");
                 Check(option.Parent!.ClientRectangle.Contains(option.Bounds)
                     && description.Parent!.ClientRectangle.Contains(description.Bounds) && option.Bottom <= description.Top,
                     "The scaled option is clipped or overlaps its explanation.");
                 Fit(scaled, workArea);
-                Check(scaled.Top >= workArea.Top && scaled.Bottom <= workArea.Bottom
-                    && scaled.AutoScroll && scaled.VerticalScroll.Visible && !scaled.HorizontalScroll.Visible
-                    && scaled.Controls.Cast<Control>().All(control => scaled.DisplayRectangle.Contains(control.Bounds)),
-                    $"Content or scroll range outside work area at {height}px / {scale}x: form={scaled.Bounds}, client={scaled.ClientSize}, page={scaled.DisplayRectangle}, scroll={scaled.VerticalScroll.Visible}, outside={string.Join(", ", scaled.Controls.Cast<Control>().Where(c => !scaled.DisplayRectangle.Contains(c.Bounds)).Select(c => c.GetType().Name + c.Bounds))}.");
-                var educationOption = controls.OfType<CheckBox>().Single(c => c.Text == "교데통 알림 받기 (전북)");
-                var initialOptionPosition = scaled.PointToClient(educationOption.PointToScreen(Point.Empty));
-                Check(scaled.ClientRectangle.Contains(initialOptionPosition), "The regional option is not visible at the start of the page.");
-                // Send scrollbar commands only to this hidden test window. Ensure
-                // Windows actually brings both buttons into the viewport and back out.
-                SendMessage(scaled.Handle, 0x115, new IntPtr(7), IntPtr.Zero); // WM_VSCROLL, SB_BOTTOM
-                var actions = controls.OfType<Button>().Where(b => b.DialogResult is DialogResult.OK or DialogResult.Cancel).ToArray();
-                Check(actions.Length == 2 && scaled.AutoScrollPosition.Y < 0
-                    && actions.All(button => scaled.ClientRectangle.Contains(button.Bounds)),
-                    $"Save or cancel is unreachable after scrolling at {height}px / {scale}x: scroll={scaled.AutoScrollPosition}, page={scaled.DisplayRectangle}, client={scaled.ClientSize}, maximum={scaled.VerticalScroll.Maximum}, buttons={string.Join(", ", actions.Select(b => b.Bounds))}.");
-                SendMessage(scaled.Handle, 0x115, new IntPtr(6), IntPtr.Zero); // WM_VSCROLL, SB_TOP
-                Check(scaled.AutoScrollPosition.Y == 0
-                    && scaled.PointToClient(educationOption.PointToScreen(Point.Empty)) == initialOptionPosition,
-                    "The page did not scroll back to its initial position.");
+                CheckPage(scaled, workArea, $"constrained {height}px / {scale}x");
             }
             Check(RealValueSnapshot() == realBefore, "Settings probe modified the real application preference.");
             Console.WriteLine("PASS: legacy settings ignored without migration, actual preference and routing handler, missing and invalid default off, explicit on and off persist, isolated registry, actual opt-in checkbox, no form persistence, scaled layout, scrollable save and cancel");
