@@ -13,11 +13,15 @@ internal enum NotificationKind
     FieldTripReport,
     AbsencePending = 4,
     NiceApproval = 5,
+    EducationDataRequest = 6,
+    EducationDataResult = 7,
 }
 
 // Id must be stable for the source system. Never pass student names, document bodies,
 // credentials or other personal information in Summary; only generic UI summaries are allowed.
 internal sealed record NotificationSourceItem(string Id, string Summary);
+
+internal sealed record EducationDataApprovalResult(string Id, string Status);
 
 internal sealed record PortalNotification(
     string Id,
@@ -50,6 +54,7 @@ internal sealed class NotificationCenter
     private readonly List<PortalNotification> entries = [];
     private readonly Dictionary<ObservationKey, int> countBaselines = [];
     private readonly Dictionary<ObservationKey, ItemObservation> itemBaselines = [];
+    private readonly Dictionary<string, EducationDataObservation> educationDataBaselines = new(StringComparer.Ordinal);
     // Keep these independently of the 300 visible entries and all in-memory baselines.
     // Raw report IDs and the stable office/account/class scope never leave the caller.
     private readonly HashSet<string> notifiedFieldTripReports = new(StringComparer.Ordinal);
@@ -309,6 +314,82 @@ internal sealed class NotificationCenter
         return added.AsReadOnly();
     }
 
+    // Each list is a complete authenticated view within the account and query scope.
+    // null leaves that view untouched; an empty list establishes a valid empty baseline.
+    public IReadOnlyList<PortalNotification> ObserveEducationDataApprovals(string scope,
+        IReadOnlyList<string>? requestIds, IReadOnlyList<EducationDataApprovalResult>? results,
+        DateTimeOffset? now = null)
+    {
+        if (!IsValid(NotificationKind.EducationDataRequest, scope)) return Array.Empty<PortalNotification>();
+        var requests = requestIds is not null && requestIds.All(IsEducationDataId)
+            ? requestIds.Select(id => Fingerprint(NotificationKind.EducationDataRequest, scope, id)).ToHashSet(StringComparer.Ordinal)
+            : null;
+        var statuses = ReadEducationDataStatuses(scope, results);
+        if (requests is null && statuses is null) return Array.Empty<PortalNotification>();
+
+        List<PortalNotification> added = [];
+        bool persistenceChanged;
+        lock (syncRoot)
+        {
+            if (!educationDataBaselines.TryGetValue(scope, out var observation))
+                educationDataBaselines[scope] = observation = new EducationDataObservation();
+            var timestamp = now ?? DateTimeOffset.Now;
+            if (requests is not null)
+            {
+                if (observation.SeenRequests is null) observation.SeenRequests = requests;
+                else
+                {
+                    var arrivals = requests.Count(observation.SeenRequests.Add);
+                    if (arrivals > 0) added.Add(Create(NotificationKind.EducationDataRequest, arrivals, timestamp));
+                }
+            }
+            if (statuses is not null)
+            {
+                if (observation.LastStatuses is null) observation.LastStatuses = statuses;
+                else
+                {
+                    var changed = 0;
+                    foreach (var (id, status) in statuses)
+                    {
+                        // A newly submitted request may already be decided between two polls.
+                        if (observation.LastStatuses.TryGetValue(id, out var prior) ? status != prior : status != "대기")
+                            changed++;
+                        observation.LastStatuses[id] = status;
+                    }
+                    if (changed > 0) added.Add(Create(NotificationKind.EducationDataResult, changed, timestamp));
+                }
+            }
+            var previousError = hasPersistenceError;
+            if (added.Count > 0) AddAndSave(added);
+            else if (hasPersistenceError) Save();
+            persistenceChanged = previousError != hasPersistenceError;
+        }
+        if (added.Count > 0 || persistenceChanged) Changed?.Invoke(this, EventArgs.Empty);
+        return added.AsReadOnly();
+    }
+
+    private static bool IsEducationDataId(string? id) => !string.IsNullOrWhiteSpace(id) && id.Length <= 2048;
+
+    private static Dictionary<string, string>? ReadEducationDataStatuses(
+        string scope, IReadOnlyList<EducationDataApprovalResult>? results)
+    {
+        if (results is null) return null;
+        var statuses = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in results)
+        {
+            if (row is null || !IsEducationDataId(row.Id) || row.Status is not ("대기" or "승인" or "반려" or "회수")) return null;
+            var id = Fingerprint(NotificationKind.EducationDataResult, scope, row.Id);
+            if (statuses.TryGetValue(id, out var other) && other != row.Status) return null;
+            statuses[id] = row.Status;
+        }
+        return statuses;
+    }
+
+    public void ResetEducationDataObservations()
+    {
+        lock (syncRoot) educationDataBaselines.Clear();
+    }
+
     public void MarkRead(string id)
     {
         bool changed;
@@ -360,6 +441,7 @@ internal sealed class NotificationCenter
         {
             countBaselines.Clear();
             itemBaselines.Clear();
+            educationDataBaselines.Clear();
         }
     }
 
@@ -382,6 +464,8 @@ internal sealed class NotificationCenter
         {
             NotificationKind.Approval => ("에듀파인 결재대기", $"아직 확인하지 않은 에듀파인 결재대기 증가 알림이 {count}건 있습니다. 결재대기 목록에서 확인해 주세요."),
             NotificationKind.NiceApproval => ("나이스 결재대기", $"아직 확인하지 않은 나이스 결재대기 증가 알림이 {count}건 있습니다. 나이스 결재대기 목록에서 확인해 주세요."),
+            NotificationKind.EducationDataRequest => ("교데통 내부승인 요청", $"새 내부승인 요청이 {count:N0}건 들어왔습니다."),
+            NotificationKind.EducationDataResult => ("교데통 내부승인 처리 결과", $"내부승인 처리 결과가 {count:N0}건 변경되었습니다."),
             NotificationKind.FieldTrip => ("교외체험학습 신청", $"새 교외체험학습 신청서가 {count}건 제출되었습니다."),
             NotificationKind.Absence => ("결석신고서 제출", $"새 결석신고서가 {count}건 제출되었습니다."),
             NotificationKind.FieldTripReport => ("교외체험학습 보고서 미상신", $"미상신 교외체험학습 보고서가 {count}건 있습니다. 보고서관리에서 확인해 주세요."),
@@ -549,6 +633,12 @@ internal sealed class NotificationCenter
     private sealed record StoredPendingAbsenceDay(DateOnly Date, List<string> Fingerprints);
     private sealed record StoredNotification(
         string Id, NotificationKind Kind, DateTimeOffset CreatedAt, bool IsRead, int ItemCount);
+
+    private sealed class EducationDataObservation
+    {
+        public HashSet<string>? SeenRequests { get; set; }
+        public Dictionary<string, string>? LastStatuses { get; set; }
+    }
 
     private sealed class ItemObservation
     {

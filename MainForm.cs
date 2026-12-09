@@ -57,6 +57,7 @@ public sealed partial class MainForm : Form
     private int? _devToolsPort;
     private CancellationTokenSource? _workflowCancellationSource;
     private CancellationTokenSource? _sessionCheckCancellationSource;
+    private CancellationTokenSource? _settingsEducationDataOpen;
     private int _sourceExtendedStyle;
     private bool _sourceTransparent;
     private PortalTaskKind? _pendingTaskKind;
@@ -139,7 +140,7 @@ public sealed partial class MainForm : Form
             AppLogger.Info("Application", "프로그램 종료");
             DisconnectBrowser();
         };
-        FormClosing += (_, e) =>
+        FormClosing += async (_, e) =>
         {
             CloseApprovalMenu();
             if (_closeToTray && !_exitRequested && e.CloseReason == CloseReason.UserClosing)
@@ -154,6 +155,18 @@ public sealed partial class MainForm : Form
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             _isClosing = true;
             CloseNotificationCenter();
+            StopEducationDataApprovalMonitoring();
+            if (!_educationDataCleanup.IsCompleted && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                if (!_waitingForEducationDataClose)
+                {
+                    _waitingForEducationDataClose = true;
+                    await _educationDataCleanup;
+                    if (!IsDisposed && !Disposing) BeginInvoke(new Action(Close));
+                }
+                return;
+            }
             _healthTimer.Stop();
             _portalSessionTimer.Stop();
             StopApprovalMonitoring();
@@ -162,6 +175,7 @@ public sealed partial class MainForm : Form
             StopNiceApprovalMonitoring();
             _workflowCancellationSource?.Cancel();
             _sessionCheckCancellationSource?.Cancel();
+            _settingsEducationDataOpen?.Cancel();
             _systemSleepGuard.Dispose();
         };
         _healthTimer.Tick += (_, _) => CheckSourceWindow();
@@ -171,6 +185,7 @@ public sealed partial class MainForm : Form
         _fieldTripReportTimer.Tick += async (_, _) => await RefreshScheduledFieldTripReportsAsync();
         _absenceReportTimer.Tick += async (_, _) => await RefreshScheduledAbsenceReportsAsync();
         _niceApprovalTimer.Tick += async (_, _) => await RefreshScheduledNiceApprovalsAsync();
+        _educationDataTimer.Tick += async (_, _) => await RefreshEducationDataApprovalsAsync();
         SystemEvents.SessionSwitch += OnWindowsSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         if (_studentNotificationPreview) InitializeStudentNotificationPreview();
@@ -233,6 +248,7 @@ public sealed partial class MainForm : Form
             StopFieldTripReportMonitoring();
             StopAbsenceReportMonitoring();
             StopNiceApprovalMonitoring();
+            StopEducationDataApprovalMonitoring();
             _topDock?.Dispose();
             _background?.Dispose();
             _statusTip.Dispose();
@@ -246,6 +262,7 @@ public sealed partial class MainForm : Form
             _fieldTripReportTimer.Dispose();
             _absenceReportTimer.Dispose();
             _niceApprovalTimer.Dispose();
+            _educationDataTimer.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -333,6 +350,7 @@ public sealed partial class MainForm : Form
             await RefreshAbsenceReportsAsync();
             await RefreshApprovalBadgeAsync();
             await RefreshNiceApprovalsAsync();
+            await RefreshEducationDataApprovalsAsync(force: true);
         };
         connectionControls.Controls.Add(_refreshButton, 1, 0);
         StyleButton(_launchBrowserButton, "로그인", 54, Color.FromArgb(49, 124, 213), Color.White);
@@ -698,11 +716,13 @@ public sealed partial class MainForm : Form
             AppPreferences.GetWindowOpacityPercent(),
             _displayMode,
             AppPreferences.GetLoginBrowser(),
-            AppPreferences.IsNiceApprovalMenuEnabled());
+            AppPreferences.IsNiceApprovalMenuEnabled(),
+            AppPreferences.AreEducationDataNotificationsEnabled());
         var wasExpanded = _topDock?.IsExpanded == true;
         using var autoHidePause = _topDock?.SuspendAutoHide();
         dialog.WindowOpacityPreviewChanged += (_, _) =>
             _background?.SetOpacityPercent(dialog.WindowOpacityPercent);
+        dialog.EducationDataOpenRequested += async (_, _) => await OpenEducationDataFromSettingsAsync(dialog);
         if (_topDock?.Enabled == true) _topDock.SetExpanded(true);
         try
         {
@@ -729,12 +749,12 @@ public sealed partial class MainForm : Form
                 AppPreferences.SetDisplayMode(dialog.DisplayMode);
             AppPreferences.SetLoginBrowser(dialog.LoginBrowser);
             AppPreferences.SetNiceApprovalMenuEnabled(dialog.NiceApprovalMenuEnabled);
+            AppPreferences.SetEducationDataNotificationsEnabled(dialog.EducationDataNotificationsEnabled);
             RefreshApprovalActionPresentation();
             ApplyWindowOpacity();
             if (_displayMode != dialog.DisplayMode)
                 ApplyDisplayMode(dialog.DisplayMode);
             TopMost = _topDock?.Enabled == true || dialog.AlwaysOnTopEnabled;
-            UpdateAutoRefreshTimer();
             if (educationOfficeChanged && _sourceWindow != IntPtr.Zero)
             {
                 DisconnectBrowser();
@@ -744,6 +764,7 @@ public sealed partial class MainForm : Form
             {
                 SetStatus("설정을 저장했습니다.");
             }
+            UpdateAutoRefreshTimer();
             AppLogger.Info("Preferences", $"설정을 저장했습니다. 교육청={savedEducationOfficeCode}");
         }
         catch (Exception exception)
@@ -767,6 +788,66 @@ public sealed partial class MainForm : Form
         _background?.SetOpacityPercent(AppPreferences.GetWindowOpacityPercent());
     }
 
+    private async Task OpenEducationDataFromSettingsAsync(SettingsForm dialog)
+    {
+        var office = EducationOfficeCatalog.GetByCode(dialog.EducationOfficeCode);
+        if (!office.SupportsEducationDataNotifications || !dialog.EducationDataNotificationsEnabled) return;
+        if (!IsBrowserConnected() || _devToolsPort is not int port
+            || !string.Equals(AppPreferences.GetEducationOfficeCode(), office.Code, StringComparison.OrdinalIgnoreCase))
+        {
+            dialog.SetEducationDataHint("저장 후 전북 업무포털에 연결하면 탭을 엽니다.");
+            return;
+        }
+        if (_settingsEducationDataOpen is { IsCancellationRequested: false })
+        {
+            dialog.SetEducationDataHint("교데통 탭 열기를 이미 요청했습니다.");
+            return;
+        }
+
+        var generation = _connectionGeneration;
+        bool SameConnection() => !_isClosing && generation == _connectionGeneration
+            && port == _devToolsPort && IsBrowserConnected();
+        bool CanUpdateHint() => !dialog.IsDisposed && !dialog.Disposing && dialog.EducationDataNotificationsEnabled;
+        using var opening = new CancellationTokenSource();
+        void OnDialogClosed(object? sender, FormClosedEventArgs e)
+        {
+            if (dialog.DialogResult != DialogResult.OK || !dialog.EducationDataNotificationsEnabled)
+                opening.Cancel();
+        }
+        dialog.FormClosed += OnDialogClosed;
+        _settingsEducationDataOpen = opening;
+        dialog.SetEducationDataHint(_workflowRunning ? "현재 작업이 끝나면 교데통 탭을 엽니다." : "교데통 탭을 확인하고 있습니다.");
+        try
+        {
+            // A tray settings dialog can also be opened during connection setup.
+            while (_workflowRunning && SameConnection())
+                await Task.Delay(150, opening.Token);
+            await _portalOperationGate.WaitAsync(opening.Token);
+            bool opened;
+            try
+            {
+                if (!SameConnection() || (!dialog.IsDisposed && !dialog.EducationDataNotificationsEnabled)) return;
+                var controller = new PortalWorkflowController(port, office, _ => { });
+                opened = await controller.TryPrepareEducationDataAsync(opening.Token);
+            }
+            finally
+            {
+                _portalOperationGate.Release();
+            }
+
+            if (!SameConnection() || opening.IsCancellationRequested) return;
+            var message = opened ? "교데통 탭이 열려 있습니다." : "교데통 탭을 확인하지 못했습니다. 업무포털 메뉴를 확인해 주세요.";
+            if (CanUpdateHint()) dialog.SetEducationDataHint(message);
+            else if (dialog.IsDisposed && !opened) SetConnectionStatus(message);
+        }
+        catch (OperationCanceledException) when (opening.IsCancellationRequested) { }
+        finally
+        {
+            dialog.FormClosed -= OnDialogClosed;
+            if (ReferenceEquals(_settingsEducationDataOpen, opening)) _settingsEducationDataOpen = null;
+        }
+    }
+
     private void UpdateAutoRefreshTimer()
     {
         if (AppPreferences.IsPortalAutoRefreshEnabled() && _sourceWindow != IntPtr.Zero && _devToolsPort is not null)
@@ -788,6 +869,7 @@ public sealed partial class MainForm : Form
         UpdateFieldTripReportMonitoring();
         UpdateAbsenceReportMonitoring();
         UpdateNiceApprovalMonitoring();
+        UpdateEducationDataApprovalMonitoring();
     }
 
     private void PositionAtBottomRight()
@@ -1008,6 +1090,18 @@ public sealed partial class MainForm : Form
                         await CheckAbsenceReportsOnConnectAsync(_devToolsPort.Value, educationOffice, token);
                     });
                 await CheckNiceApprovalsOnConnectAsync(_workflowCancellationSource.Token);
+                if (educationOffice.SupportsEducationDataNotifications && AppPreferences.AreEducationDataNotificationsEnabled())
+                {
+                    SetConnectionStatus("교데통 탭 확인 중");
+                    // Core preparation has finished. Allow the optional lookup its own short
+                    // timeout while keeping the same token for closing or disconnecting.
+                    _workflowCancellationSource.CancelAfter(Timeout.InfiniteTimeSpan);
+                    if (!await controller.TryPrepareEducationDataAsync(_workflowCancellationSource.Token))
+                    {
+                        sessionNotice = new SessionNotice("교데통 탭 확인",
+                            "교데통 탭을 확인하지 못했습니다. ‘원본 열기’로 업무포털의 교육행정데이터통합관리 메뉴와 로그인 상태를 확인해 주세요.\r\n\r\n나이스와 K-에듀파인은 계속 이용하실 수 있습니다.");
+                    }
+                }
                 UpdateAutoRefreshTimer();
                 AppLogger.Info(
                     "Connection",
@@ -1324,25 +1418,25 @@ public sealed partial class MainForm : Form
         BeginInvoke(() => _ = RunWorkflowAsync(pendingTask));
     }
 
-    private async Task RunWorkflowAsync(PortalTaskKind taskKind)
+    private async Task<bool> RunWorkflowAsync(PortalTaskKind taskKind)
     {
         CloseApprovalMenu();
         using var autoHidePause = _topDock?.SuspendAutoHide();
         if (_sourceWindow == IntPtr.Zero || !NativeMethods.IsWindow(_sourceWindow))
         {
             MessageBox.Show(this, "먼저 로그인된 Chrome 또는 Edge 창에 연결해 주세요.", "브라우저 연결 필요", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            return false;
         }
 
         if (_devToolsPort is null)
         {
             MessageBox.Show(this, "'로그인'으로 연 브라우저에서 업무포털에 로그인한 뒤 다시 연결해 주세요.", "자동화 연결 필요", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            return false;
         }
 
         if (_workflowRunning)
         {
-            return;
+            return false;
         }
 
         // Preserve the user's click authority before the first asynchronous wait.
@@ -1360,6 +1454,7 @@ public sealed partial class MainForm : Form
         UpdateConnectionControls();
         var gateAcquired = false;
         SessionNotice? sessionNotice = null;
+        var completed = false;
         WorkflowResult? presentedBrowser = null;
         var presentationPort = _devToolsPort.Value;
         try
@@ -1399,7 +1494,11 @@ public sealed partial class MainForm : Form
             {
                 RestoreSourceWindow();
             }
-            if (!result.KeepActivatedBrowser) SetStatus(result.Message);
+            if (!result.KeepActivatedBrowser)
+            {
+                SetStatus(result.Message);
+                completed = true;
+            }
         }
         catch (BrowserForegroundException exception)
         {
@@ -1468,6 +1567,7 @@ public sealed partial class MainForm : Form
             }
             else
             {
+                completed = true;
                 SetStatus(presentedBrowser.Message);
                 AppLogger.Info("BrowserFocus", "업무 정리 후 대상 브라우저 전면 표시를 최종 확인했습니다.");
             }
@@ -1477,6 +1577,7 @@ public sealed partial class MainForm : Form
         {
             ShowSessionNotice(sessionNotice.Title, sessionNotice.Message, sessionNotice.IsSessionStatus);
         }
+        return completed;
     }
 
     private async Task CheckPortalSessionsInBackgroundAsync()
@@ -1798,6 +1899,7 @@ public sealed partial class MainForm : Form
     {
         CloseApprovalMenu();
         _connectionGeneration++;
+        _settingsEducationDataOpen?.Cancel();
         _workflowCancellationSource?.Cancel();
         _sessionCheckCancellationSource?.Cancel();
         _portalSessionTimer.Stop();
@@ -1805,6 +1907,7 @@ public sealed partial class MainForm : Form
         StopFieldTripReportMonitoring();
         StopAbsenceReportMonitoring();
         StopNiceApprovalMonitoring();
+        StopEducationDataApprovalMonitoring();
         RestoreSourceWindowOpacity();
         _sourceTransparent = false;
         _sourceWindow = IntPtr.Zero;
@@ -1833,10 +1936,12 @@ public sealed partial class MainForm : Form
         if (!NativeMethods.IsWindow(_sourceWindow))
         {
             _connectionGeneration++;
+            _settingsEducationDataOpen?.Cancel();
             StopApprovalMonitoring();
             StopFieldTripReportMonitoring();
             StopAbsenceReportMonitoring();
             StopNiceApprovalMonitoring();
+            StopEducationDataApprovalMonitoring();
             _sessionCheckCancellationSource?.Cancel();
             _portalSessionTimer.Stop();
             _sourceWindow = IntPtr.Zero;

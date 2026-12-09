@@ -133,7 +133,7 @@ internal static class BrowserEndpointOwner
         snapshot.Status == "NoListener" && snapshot.SizeQueryResult == ErrorInsufficientBuffer
         && snapshot.ReadResult == 0 && snapshot.MatchingListeners == 0;
 
-    private static bool IsBrowserProcess(uint processId, PortalBrowser browser)
+    internal static bool IsBrowserProcess(uint processId, PortalBrowser browser)
     {
         if (processId is 0 or > int.MaxValue) return false;
         try

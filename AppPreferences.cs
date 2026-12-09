@@ -31,6 +31,7 @@ internal static class AppPreferences
     // earlier testing; do not migrate it or infer consent from its presence.
     // Keep this policy key stable across future updates so a new choice persists.
     private const string NiceApprovalMenuValueName = "NiceApprovalMenuOptInV1";
+    private const string EducationDataNotificationsValueName = "EducationDataNotifications";
     private const string LoginBrowserValueName = "LoginBrowser";
 
     public static bool IsNiceApprovalMenuEnabled()
@@ -71,6 +72,19 @@ internal static class AppPreferences
         using var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath, writable: true)
             ?? throw new InvalidOperationException("알림 설정을 저장하지 못했습니다.");
         key.SetValue(NotificationPopupsValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    public static bool AreEducationDataNotificationsEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
+        return key?.GetValue(EducationDataNotificationsValueName) is 1;
+    }
+
+    public static void SetEducationDataNotificationsEnabled(bool enabled)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath, writable: true)
+            ?? throw new InvalidOperationException("교데통 알림 설정을 저장하지 못했습니다.");
+        key.SetValue(EducationDataNotificationsValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
     public static string? GetLastAcknowledgedUpdateVersion()

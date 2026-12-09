@@ -9,6 +9,14 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Contains("--education-data-approval-preview", StringComparer.OrdinalIgnoreCase))
+        {
+            ApplicationConfiguration.Initialize();
+            using var simulation = new EducationDataApprovalPreviewForm();
+            Application.Run(simulation);
+            return;
+        }
+
         // A preview skips installation integration but must not share a browser with old copies.
         var updatePreview = args.Contains("--update-preview", StringComparer.OrdinalIgnoreCase);
         var notificationPreview = args.Contains("--notification-preview", StringComparer.OrdinalIgnoreCase);

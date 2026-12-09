@@ -16,6 +16,13 @@ internal static class UpdateHistory
     // 1.0.1은 로컬 수정·미배포로 기록되어 있어 포함하지 않습니다.
     public static IReadOnlyList<UpdateRelease> Releases { get; } = Array.AsReadOnly(new UpdateRelease[]
     {
+        new("1.4.8", new DateOnly(2026, 12, 9),
+            "전북 교데통 내부승인 알림",
+            "설정에서 ‘교데통 알림 받기’를 켜면 받은 요청과 보낸 요청의 처리 결과를 알려드립니다.\n알림을 누르면 열려 있는 교데통 탭에서 해당 목록으로 이동합니다.",
+            ReadOnlyChanges(
+                "전북 업무포털을 사용할 때 설정에서 ‘교데통 알림 받기 (전북)’를 켜고 저장하세요.",
+                "새 승인 요청을 받거나 내가 보낸 요청의 처리 결과가 바뀌면 알림센터에 표시됩니다.",
+                "받은 요청 알림을 누르면 기존 교데통 탭에서 ‘내부승인 → 처리’로, 보낸 요청의 결과 알림을 누르면 ‘내부승인 → 요청’으로 이동합니다.")),
         // v1.4.6: notification improvements approved for publication.
         new("1.4.6", new DateOnly(2026, 11, 23),
             "결재 알림을 더 편하게 확인하세요",

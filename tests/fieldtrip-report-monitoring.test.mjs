@@ -35,7 +35,7 @@ test('connection checks only existing report screens after Nice is ready and bef
   assert.match(reader, /if \(!platform\?\.getAllRunningAppInstances\) return result\('ReportPageMissing'\)/);
   assert.match(reader, /if \(owners\.length !== 1\) return result\(owners\.length \? 'Busy' : 'ReportPageMissing'\)/);
 
-  const workflow = main.split('private async Task RunWorkflowAsync(')[1]
+  const workflow = main.split('private async Task<bool> RunWorkflowAsync(')[1]
     .split('private async Task CheckPortalSessionsInBackgroundAsync(')[0];
   assert.doesNotMatch(workflow, /RefreshFieldTripReportsAsync\(\)/);
 });

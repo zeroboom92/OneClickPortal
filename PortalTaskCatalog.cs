@@ -25,6 +25,8 @@ internal static class PortalTaskCatalog
         if (kind == PortalTaskKind.FieldTripApplicationManagement) return "교외체험학습신청서관리";
         if (kind == PortalTaskKind.AbsenceReportManagement) return "결석신고서관리";
         if (kind == PortalTaskKind.NiceApproval) return "나이스 미결/협조함";
+        if (kind == PortalTaskKind.EducationDataIncoming) return "교데통 내부승인 처리";
+        if (kind == PortalTaskKind.EducationDataOutgoing) return "교데통 내부승인 요청";
         return All.FirstOrDefault(task => task.Kind == kind)?.Name ?? kind.ToString();
     }
 

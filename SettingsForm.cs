@@ -2,8 +2,11 @@ namespace BrowserThumbnailPrototype;
 
 internal sealed class SettingsForm : Form
 {
+    private const string EducationDataDefaultHint = "연결 중이면 바로 열고, 미연결 시 다음 연결 때 엽니다.";
     private readonly CheckBox _windowsStartupCheckBox = new();
     private readonly CheckBox _portalAutoRefreshCheckBox = new();
+    private readonly CheckBox _educationDataNotificationsCheckBox = new();
+    private readonly Label _educationDataHint = new();
     private readonly CheckBox _usageTelemetryCheckBox = new();
     private readonly CheckBox _alwaysOnTopCheckBox = new();
     private readonly CheckBox _niceApprovalMenuCheckBox = new();
@@ -17,6 +20,7 @@ internal sealed class SettingsForm : Form
     private readonly Label _opacityValueLabel = new();
     private readonly Label _activeUsersLabel = new();
     public event EventHandler? WindowOpacityPreviewChanged;
+    public event EventHandler? EducationDataOpenRequested;
 
     public SettingsForm(
         bool windowsStartupEnabled,
@@ -27,7 +31,8 @@ internal sealed class SettingsForm : Form
         int windowOpacityPercent,
         PortalDisplayMode displayMode,
         PortalBrowser loginBrowser = PortalBrowser.Edge,
-        bool niceApprovalMenuEnabled = false)
+        bool niceApprovalMenuEnabled = false,
+        bool educationDataNotificationsEnabled = false)
     {
         Text = "설정";
         StartPosition = FormStartPosition.CenterScreen;
@@ -63,7 +68,7 @@ internal sealed class SettingsForm : Form
         var optionsPanel = new Panel
         {
             Location = new Point(24, 82),
-            Size = new Size(362, 340),
+            Size = new Size(362, 500),
             BackColor = Color.FromArgb(245, 247, 250),
         };
         Controls.Add(optionsPanel);
@@ -105,17 +110,50 @@ internal sealed class SettingsForm : Form
         _loginBrowserComboBox.SelectedIndex = loginBrowser == PortalBrowser.Chrome ? 1 : 0;
         optionsPanel.Controls.Add(_loginBrowserComboBox);
 
+        _educationDataNotificationsCheckBox.Text = "교데통 알림 받기 (전북)";
+        _educationDataNotificationsCheckBox.AutoSize = true;
+        _educationDataNotificationsCheckBox.Location = new Point(16, 78);
+        _educationDataNotificationsCheckBox.BackColor = Color.Transparent;
+        _educationDataHint.AutoSize = true;
+        _educationDataHint.MaximumSize = new Size(320, 0);
+        _educationDataHint.Location = new Point(16, 102);
+        _educationDataHint.ForeColor = Color.FromArgb(92, 102, 116);
+        optionsPanel.Controls.Add(_educationDataNotificationsCheckBox);
+        optionsPanel.Controls.Add(_educationDataHint);
+
+        void UpdateEducationDataOption()
+        {
+            var supported = _educationOfficeComboBox.SelectedItem is EducationOffice { SupportsEducationDataNotifications: true };
+            _educationDataNotificationsCheckBox.Enabled = supported;
+            _educationDataNotificationsCheckBox.Checked = supported && educationDataNotificationsEnabled;
+            SetEducationDataHint(supported ? EducationDataDefaultHint : "전북 교육청을 선택하면 사용할 수 있습니다.");
+        }
+        _educationDataNotificationsCheckBox.CheckedChanged += (_, _) =>
+        {
+            if (_educationDataNotificationsCheckBox.Enabled)
+                educationDataNotificationsEnabled = _educationDataNotificationsCheckBox.Checked;
+        };
+        _educationDataNotificationsCheckBox.Click += (_, _) =>
+        {
+            if (_educationDataNotificationsCheckBox.Checked)
+                EducationDataOpenRequested?.Invoke(this, EventArgs.Empty);
+            else
+                SetEducationDataHint(EducationDataDefaultHint);
+        };
+        _educationOfficeComboBox.SelectedIndexChanged += (_, _) => UpdateEducationDataOption();
+        UpdateEducationDataOption();
+
         var displayModeLabel = new Label
         {
             Text = "표시 방식",
             AutoSize = true,
-            Location = new Point(16, 49),
+            Location = new Point(16, 157),
             BackColor = Color.Transparent,
         };
         optionsPanel.Controls.Add(displayModeLabel);
         var displayModeChoices = new Panel
         {
-            Location = new Point(16, 74),
+            Location = new Point(16, 182),
             Size = new Size(330, 140),
             BackColor = Color.Transparent,
             AccessibleName = "프로그램 표시 방식",
@@ -151,7 +189,7 @@ internal sealed class SettingsForm : Form
         _windowsStartupCheckBox.Text = "Windows 시작 시 자동 실행";
         _windowsStartupCheckBox.Checked = windowsStartupEnabled;
         _windowsStartupCheckBox.AutoSize = true;
-        _windowsStartupCheckBox.Location = new Point(16, 225);
+        _windowsStartupCheckBox.Location = new Point(16, 333);
         _windowsStartupCheckBox.ForeColor = Color.FromArgb(45, 52, 64);
         _windowsStartupCheckBox.BackColor = Color.Transparent;
         optionsPanel.Controls.Add(_windowsStartupCheckBox);
@@ -159,7 +197,7 @@ internal sealed class SettingsForm : Form
         _portalAutoRefreshCheckBox.Text = "나이스·K-에듀파인 세션 자동 연장";
         _portalAutoRefreshCheckBox.Checked = portalAutoRefreshEnabled;
         _portalAutoRefreshCheckBox.AutoSize = true;
-        _portalAutoRefreshCheckBox.Location = new Point(16, 253);
+        _portalAutoRefreshCheckBox.Location = new Point(16, 361);
         _portalAutoRefreshCheckBox.ForeColor = Color.FromArgb(45, 52, 64);
         _portalAutoRefreshCheckBox.BackColor = Color.Transparent;
         optionsPanel.Controls.Add(_portalAutoRefreshCheckBox);
@@ -167,7 +205,7 @@ internal sealed class SettingsForm : Form
         _usageTelemetryCheckBox.Text = "익명 사용 통계 전송(설치 수·버전만)";
         _usageTelemetryCheckBox.Checked = usageTelemetryEnabled;
         _usageTelemetryCheckBox.AutoSize = true;
-        _usageTelemetryCheckBox.Location = new Point(16, 281);
+        _usageTelemetryCheckBox.Location = new Point(16, 389);
         _usageTelemetryCheckBox.ForeColor = Color.FromArgb(45, 52, 64);
         _usageTelemetryCheckBox.BackColor = Color.Transparent;
         optionsPanel.Controls.Add(_usageTelemetryCheckBox);
@@ -175,36 +213,29 @@ internal sealed class SettingsForm : Form
         _alwaysOnTopCheckBox.Text = "프로그램을 항상 위에 표시";
         _alwaysOnTopCheckBox.Checked = alwaysOnTopEnabled;
         _alwaysOnTopCheckBox.AutoSize = true;
-        _alwaysOnTopCheckBox.Location = new Point(16, 309);
+        _alwaysOnTopCheckBox.Location = new Point(16, 417);
         _alwaysOnTopCheckBox.ForeColor = Color.FromArgb(45, 52, 64);
         _alwaysOnTopCheckBox.BackColor = Color.Transparent;
         optionsPanel.Controls.Add(_alwaysOnTopCheckBox);
-
-        // Leave room for the browser selector while keeping the established layout below it.
-        foreach (Control control in optionsPanel.Controls)
-            if (control != loginBrowserLabel && control != _loginBrowserComboBox && control.Top >= 49)
-                control.Top += 36;
-        optionsPanel.Height += 36;
 
         _niceApprovalMenuCheckBox.Text = "나이스 결재 선택 메뉴 사용";
         _niceApprovalMenuCheckBox.AccessibleName = _niceApprovalMenuCheckBox.Text;
         _niceApprovalMenuCheckBox.AccessibleDescription = "결재 버튼에서 에듀파인·나이스를 선택합니다.";
         _niceApprovalMenuCheckBox.Checked = niceApprovalMenuEnabled;
         _niceApprovalMenuCheckBox.AutoSize = true;
-        _niceApprovalMenuCheckBox.Location = new Point(16, 373);
+        _niceApprovalMenuCheckBox.Location = new Point(16, 445);
         _niceApprovalMenuCheckBox.ForeColor = Color.FromArgb(45, 52, 64);
         _niceApprovalMenuCheckBox.BackColor = Color.Transparent;
         optionsPanel.Controls.Add(_niceApprovalMenuCheckBox);
         optionsPanel.Controls.Add(new Label
         {
             Text = _niceApprovalMenuCheckBox.AccessibleDescription,
-            Location = new Point(34, 398),
+            Location = new Point(34, 470),
             Size = new Size(312, 20),
             Font = new Font("맑은 고딕", 8F),
             ForeColor = Color.FromArgb(92, 102, 116),
             BackColor = Color.Transparent,
         });
-        optionsPanel.Height += 52;
 
         var opacityTitle = new Label
         {
@@ -294,8 +325,8 @@ internal sealed class SettingsForm : Form
         Controls.Add(saveButton);
 
         foreach (Control control in Controls)
-            if (control.Top >= 440) control.Top += 88;
-        ClientSize = new Size(ClientSize.Width, ClientSize.Height + 88);
+            if (control.Top >= 440) control.Top += 160;
+        ClientSize = new Size(ClientSize.Width, ClientSize.Height + 160);
         AutoScroll = true;
 
         AcceptButton = saveButton;
@@ -309,6 +340,14 @@ internal sealed class SettingsForm : Form
     public bool WindowsStartupEnabled => _windowsStartupCheckBox.Checked;
 
     public bool PortalAutoRefreshEnabled => _portalAutoRefreshCheckBox.Checked;
+
+    public bool EducationDataNotificationsEnabled => _educationDataNotificationsCheckBox.Checked;
+
+    public void SetEducationDataHint(string message)
+    {
+        _educationDataHint.Text = message + "\n저장하면 새 승인 요청과 처리 결과 변경을 알립니다.";
+        _educationDataNotificationsCheckBox.AccessibleDescription = _educationDataHint.Text;
+    }
 
     public bool UsageTelemetryEnabled => _usageTelemetryCheckBox.Checked;
 

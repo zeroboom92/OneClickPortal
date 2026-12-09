@@ -7,6 +7,7 @@ internal sealed class NotificationCenterForm : Form
     private readonly NotificationCenter _center;
     private readonly Func<NotificationKind, bool> _canOpen;
     private readonly bool _isSimulation;
+    private readonly string _footer;
     private readonly ListBox _list = new();
     private readonly Label _emptyLabel = new();
     private readonly LinkLabel _markAllLink = new();
@@ -17,12 +18,16 @@ internal sealed class NotificationCenterForm : Form
     private readonly Font _closeFont = new("Segoe UI", 13F);
 
     public event Action<NotificationKind>? OpenRequested;
+    public Func<NotificationKind, Task<bool>>? OpenEducationDataSourceAsync { get; set; }
+    private bool _openingEducationData;
 
-    public NotificationCenterForm(NotificationCenter center, Func<NotificationKind, bool>? canOpen = null, bool isSimulation = false)
+    public NotificationCenterForm(NotificationCenter center, Func<NotificationKind, bool>? canOpen = null,
+        bool isSimulation = false, string? simulationFooter = null)
     {
         _center = center ?? throw new ArgumentNullException(nameof(center));
         _canOpen = canOpen ?? (_ => false);
         _isSimulation = isSimulation;
+        _footer = isSimulation ? simulationFooter ?? "모의 알림 · 클릭하면 실제 나이스 조회" : "현재 테스트 중입니다";
         Text = isSimulation ? "모의 알림 테스트" : "알림";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -153,7 +158,7 @@ internal sealed class NotificationCenterForm : Form
         _list.BackColor = Color.White;
         _list.ForeColor = ForeColor;
         _list.AccessibleName = "읽지 않은 알림 목록";
-        _list.AccessibleDescription = "알림을 누르면 확인 처리하여 목록에서 지우고, 연결된 업무 화면이 있으면 엽니다.";
+        _list.AccessibleDescription = "알림을 눌러 확인합니다. 교데통 알림은 해당 목록이 열리면 읽음 처리됩니다.";
         _list.DrawItem += DrawNotification;
         _list.MouseClick += (_, e) =>
         {
@@ -178,7 +183,7 @@ internal sealed class NotificationCenterForm : Form
         layout.Controls.Add(body, 0, 1);
         layout.Controls.Add(new Label
         {
-            Text = _isSimulation ? "모의 알림 · 클릭하면 실제 나이스 조회" : "현재 테스트 중입니다",
+            Text = _footer,
             Dock = DockStyle.Fill,
             Margin = Padding.Empty,
             Font = _timeFont,
@@ -216,10 +221,28 @@ internal sealed class NotificationCenterForm : Form
         if ((e.State & DrawItemState.Focus) != 0 && _list.Focused) e.DrawFocusRectangle();
     }
 
-    private void OpenEntry(int index)
+    private async void OpenEntry(int index)
     {
         if (index < 0 || index >= _list.Items.Count) return;
         var entry = ((NotificationListEntry)_list.Items[index]).Notification;
+        if (entry.Kind is NotificationKind.EducationDataRequest or NotificationKind.EducationDataResult
+            && OpenEducationDataSourceAsync is { } open)
+        {
+            if (_openingEducationData) return;
+            _openingEducationData = true;
+            try
+            {
+                if (await open(entry.Kind)) _center.MarkRead(entry.Id);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception exception)
+            {
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show(this, exception.Message, "교데통 목록 열기", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally { _openingEducationData = false; }
+            return;
+        }
         _center.MarkRead(entry.Id);
         if (!IsDisposed && !Disposing && _canOpen(entry.Kind)) OpenRequested?.Invoke(entry.Kind);
     }
@@ -274,6 +297,8 @@ internal sealed class NotificationCenterForm : Form
     {
         NotificationKind.Approval => $"에듀파인 결재대기 {entry.ItemCount:N0}건",
         NotificationKind.NiceApproval => $"나이스 결재대기 {entry.ItemCount:N0}건",
+        NotificationKind.EducationDataRequest => $"교데통 내부승인 새 요청 {entry.ItemCount:N0}건",
+        NotificationKind.EducationDataResult => $"교데통 내부승인 처리 결과 변경 {entry.ItemCount:N0}건",
         NotificationKind.FieldTrip => $"교외체험학습 신청 {entry.ItemCount:N0}건",
         NotificationKind.Absence => $"결석신고서 제출 {entry.ItemCount:N0}건",
         NotificationKind.AbsencePending => $"결석신고서 접수대기 {entry.ItemCount:N0}건",

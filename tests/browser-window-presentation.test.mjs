@@ -77,7 +77,8 @@ test('explicit report and student-management navigation present the target again
 test('every activated workflow returns its confirmed target HWND and final handoff checks it after cleanup', async () => {
   let returns = 0;
   for (const file of ['PortalWorkflowController.cs', 'PortalWorkflowController.FieldTripReports.cs',
-    'PortalWorkflowController.StudentManagement.cs', 'PortalWorkflowController.Overviews.cs']) {
+    'PortalWorkflowController.StudentManagement.cs', 'PortalWorkflowController.Overviews.cs',
+    'PortalWorkflowController.EducationDataNavigation.cs']) {
     const source = await readFile(resolve(root, file), 'utf8');
     for (const result of source.matchAll(/return new WorkflowResult\([^;]*?KeepActivatedBrowser:\s*true\);/g)) {
       returns++;
@@ -85,9 +86,9 @@ test('every activated workflow returns its confirmed target HWND and final hando
         `${file}: successful browser handoff omitted its confirmed HWND.`);
     }
   }
-  assert.equal(returns, 9, 'The nine explicit browser handoffs must remain covered.');
+  assert.equal(returns, 10, 'The ten explicit browser handoffs must remain covered.');
   const source = await readFile(resolve(root, 'MainForm.cs'), 'utf8');
-  const workflow = method(source, 'private async Task RunWorkflowAsync(');
+  const workflow = method(source, 'private async Task<bool> RunWorkflowAsync(');
   assert.match(workflow, /BrowserForeground\.EnsureWindowForegroundAsync\(\s*result\.ForegroundWindow,/);
   const stableCheck = workflow.indexOf('await BrowserForeground.EnsureWindowForegroundAsync(');
   const recordSuccess = workflow.indexOf('presentedBrowser = result;');

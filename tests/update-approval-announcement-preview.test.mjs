@@ -17,7 +17,7 @@ test('actual approval announcement renders its native artwork and retains distin
     try {
       const project = join(directory, 'Probe.csproj');
       await writeFile(project, `<Project Sdk="Microsoft.NET.Sdk">
-        <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>1.4.6</Version><AssemblyVersion>1.4.6.0</AssemblyVersion><InformationalVersion>1.4.6</InformationalVersion></PropertyGroup>
+        <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>1.4.8</Version><AssemblyVersion>1.4.8.0</AssemblyVersion><InformationalVersion>1.4.8</InformationalVersion></PropertyGroup>
         <ItemGroup>${['UpdateAnnouncement.cs', 'UpdateAnnouncementForm.cs', 'UpdateFeaturePreview.cs', 'UpdateHistory.cs', 'UpdateHistoryForm.cs']
           .map(name => `<Compile Include="${xml(resolve(root, name))}" Link="${name}" />`).join('')}</ItemGroup>
       </Project>`);
@@ -72,23 +72,26 @@ internal static class Program
     private static void Main()
     {
         using var current = new UpdateFeaturePreview();
+        using var jeonbuk = new UpdateFeaturePreview("1.4.8");
         using var approval = new UpdateFeaturePreview("1.4.6");
         using var chrome = new UpdateFeaturePreview("1.4.3");
         using var reports = new UpdateFeaturePreview("1.4.0");
-        Check(current.AccessibleName == "결재 알림을 더 편하게 확인하세요"
+        Check(current.AccessibleName == "전북 교데통 내부승인 알림"
             && current.AccessibleRole == AccessibleRole.Graphic && !current.TabStop,
             "The default illustration does not describe the new approval announcement.");
-        foreach (var explanation in new[] { "에듀파인", "나이스", "한 줄", "모두 확인", "기본으로 꺼져", "기본은 기존 에듀파인 바로가기" })
+        foreach (var explanation in new[] { "교데통 알림 받기 (전북)", "받은 승인 요청", "열려 있는 교데통 탭", "내부승인 → 처리", "보낸 요청의 처리 결과", "내부승인 → 요청" })
             Check(current.AccessibleDescription.Contains(explanation, StringComparison.Ordinal),
+                "The current artwork omits an expected approval route: " + explanation);
+        Check(approval.AccessibleName == "결재 알림을 더 편하게 확인하세요", "The former default lost its name.");
+        foreach (var explanation in new[] { "에듀파인", "나이스", "한 줄", "모두 확인", "기본으로 꺼져", "기본은 기존 에듀파인 바로가기" })
+            Check(approval.AccessibleDescription.Contains(explanation, StringComparison.Ordinal),
                 "The artwork omits a key user-facing behavior: " + explanation);
         Check(chrome.AccessibleName == "크롬 또는 엣지로 로그인하고 연결하기"
             && reports.AccessibleName == "교외체험학습 보고서 미상신 알림",
             "An explicitly selected prior illustration now describes new content.");
         var currentDigest = RenderDigest(current);
-        Check(currentDigest == RenderDigest(approval), "Default artwork does not render the latest release illustration.");
-        var chromeDigest = RenderDigest(chrome);
-        var reportsDigest = RenderDigest(reports);
-        Check(currentDigest != chromeDigest && currentDigest != reportsDigest && chromeDigest != reportsDigest,
+        Check(currentDigest == RenderDigest(jeonbuk), "Default artwork does not render the latest release illustration.");
+        Check(new[] { currentDigest, RenderDigest(approval), RenderDigest(chrome), RenderDigest(reports) }.Distinct().Count() == 4,
             "New artwork replaced an earlier illustration or versions no longer select distinct content.");
 
         using var announcement = new UpdateAnnouncementForm();
@@ -96,10 +99,10 @@ internal static class Program
         var controls = Descendants(announcement).ToArray();
         var title = controls.OfType<Label>().Single(label => label.Text == UpdateAnnouncement.Title);
         var summary = controls.OfType<Label>().Single(label => label.Text == UpdateAnnouncement.Summary);
-        Check(UpdateAnnouncement.AnnouncementVersion == "1.4.6"
-            && controls.OfType<Label>().Any(label => label.Text == "새로운 업데이트 · v1.4.6")
-            && title.Text == "결재 알림을 더 편하게 확인하세요"
-            && summary.Text == "나이스 결재대기도 알림으로 확인하세요.\n알림은 종류별로 모아 보고, 필요한 분만 결재 선택 메뉴를 켤 수 있습니다.",
+        Check(UpdateAnnouncement.AnnouncementVersion == "1.4.8"
+            && controls.OfType<Label>().Any(label => label.Text == "새로운 업데이트 · v1.4.8")
+            && title.Text == "전북 교데통 내부승인 알림"
+            && summary.Text == "설정에서 ‘교데통 알림 받기’를 켜면 받은 요청과 보낸 요청의 처리 결과를 알려드립니다.\n알림을 누르면 열려 있는 교데통 탭에서 해당 목록으로 이동합니다.",
             "The actual announcement form does not display the new reviewed version and text.");
         foreach (var label in new[] { title, summary })
             Check(label.GetPreferredSize(new Size(label.Width, 0)).Height <= label.Height,
@@ -123,16 +126,20 @@ internal static class Program
         var historyControls = Descendants(history).ToArray();
         var versions = historyControls.OfType<ListBox>().Single();
         var details = historyControls.OfType<RichTextBox>().Single();
-        Check(versions.Items.Count == 32 && versions.SelectedIndex == 1
-            && ((UpdateRelease)versions.SelectedItem!).Version == "1.4.3"
-            && details.Text.Contains("이제 크롬에서도 사용할 수 있어요", StringComparison.Ordinal),
+        Check(versions.Items.Count == 33 && versions.SelectedIndex == 1
+            && ((UpdateRelease)versions.SelectedItem!).Version == "1.4.6"
+            && details.Text.Contains("결재 알림을 더 편하게 확인하세요", StringComparison.Ordinal),
             "The real history window lost prior entries or no longer opens on the preceding release.");
         versions.SelectedIndex = 0;
-        Check(details.Text.Contains("v1.4.6", StringComparison.Ordinal)
+        Check(details.Text.Contains("v1.4.8", StringComparison.Ordinal)
             && details.Text.Contains(UpdateHistory.Current.Title, StringComparison.Ordinal)
             && UpdateHistory.Current.Changes.All(change => details.Text.Contains(change, StringComparison.Ordinal)),
             "The current announcement's full change details are not available from the real history window.");
         versions.SelectedIndex = 2;
+        Check(((UpdateRelease)versions.SelectedItem!).Version == "1.4.3"
+            && details.Text.Contains("이제 크롬에서도 사용할 수 있어요", StringComparison.Ordinal),
+            "The browser-choice announcement is missing from the history window.");
+        versions.SelectedIndex = 3;
         Check(((UpdateRelease)versions.SelectedItem!).Version == "1.4.0"
             && details.Text.Contains("미상신 보고서를 알려드려요", StringComparison.Ordinal),
             "Selecting the earlier report release no longer renders its content.");

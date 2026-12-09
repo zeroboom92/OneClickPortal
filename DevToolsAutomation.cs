@@ -226,7 +226,8 @@ internal sealed class DevToolsSession : IAsyncDisposable
         int port,
         Uri uri,
         CancellationToken cancellationToken = default,
-        bool newWindow = false)
+        bool newWindow = false,
+        bool background = false)
     {
         var session = new DevToolsSession();
         using var connectCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -237,7 +238,7 @@ internal sealed class DevToolsSession : IAsyncDisposable
             await session._socket.ConnectAsync(browserUri, connectCancellation.Token);
             var result = await session.ExecuteRootCommandAsync(
                 "Target.createTarget",
-                new { url = uri.AbsoluteUri, newWindow },
+                background ? (object)new { url = uri.AbsoluteUri, newWindow, background } : new { url = uri.AbsoluteUri, newWindow },
                 connectCancellation.Token);
             var targetId = result.GetProperty("targetId").GetString()
                 ?? throw new InvalidOperationException("새 브라우저 탭을 만들지 못했습니다.");
@@ -254,6 +255,14 @@ internal sealed class DevToolsSession : IAsyncDisposable
         {
             await session.DisposeAsync();
         }
+    }
+
+    public static async Task CloseTargetAsync(int port, string targetId, CancellationToken token)
+    {
+        await using var session = new DevToolsSession();
+        var uri = await DevToolsDiscovery.GetBrowserWebSocketUriAsync(port, token);
+        await session._socket.ConnectAsync(uri, token);
+        await session.ExecuteRootCommandAsync("Target.closeTarget", new { targetId }, token);
     }
 
     public static async Task<DevToolsSession> ConnectAsync(

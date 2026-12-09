@@ -16,6 +16,8 @@ internal enum PortalTaskKind
     FieldTripApplicationManagement,
     AbsenceReportManagement,
     NiceApproval,
+    EducationDataIncoming,
+    EducationDataOutgoing,
 }
 
 internal sealed record WorkflowResult(
@@ -101,6 +103,8 @@ internal sealed partial class PortalWorkflowController
                 PortalTaskKind.PurchaseRequest => OpenPurchaseRequestAsync(cancellationToken),
                 PortalTaskKind.Approval => OpenEdufineOverviewAsync(approval: true, cancellationToken),
                 PortalTaskKind.NiceApproval => OpenNiceApprovalAsync(cancellationToken),
+                PortalTaskKind.EducationDataIncoming => OpenEducationDataApprovalAsync(incoming: true, cancellationToken),
+                PortalTaskKind.EducationDataOutgoing => OpenEducationDataApprovalAsync(incoming: false, cancellationToken),
                 PortalTaskKind.Budget => OpenEdufineOverviewAsync(approval: false, cancellationToken),
                 PortalTaskKind.FieldTripReportManagement => OpenFieldTripReportManagementAsync(cancellationToken),
                 PortalTaskKind.FieldTripApplicationManagement or PortalTaskKind.AbsenceReportManagement =>

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const source=fs.readFileSync(new URL('../MainForm.cs',import.meta.url),'utf8');
 
 test('workflow session expiry keeps the browser connection and records one pending owner',()=>{
- const workflow=source.split('private async Task RunWorkflowAsync')[1]
+ const workflow=source.split('private async Task<bool> RunWorkflowAsync')[1]
   .split('private async Task CheckPortalSessionsInBackgroundAsync')[0];
  const expiredCatch=workflow.split('catch (PortalSessionExpiredException exception)')[1]
   .split('catch (Exception exception)')[0];

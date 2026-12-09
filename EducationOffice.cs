@@ -13,6 +13,8 @@ internal sealed record EducationOffice(
 
     public string EvpnDomain => $"evpn.{Code}.go.kr";
 
+    public bool SupportsEducationDataNotifications => string.Equals(Code, "jbe", StringComparison.OrdinalIgnoreCase);
+
     public Uri PortalUri => new($"https://{PortalDomain}/");
 
     public Uri NiceUri => new($"https://{NiceDomain}/");

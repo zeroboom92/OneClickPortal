@@ -11,6 +11,7 @@ internal sealed class UpdateFeaturePreview : Control
     private static readonly string IconFontFamily = GetIconFontFamily();
     private readonly bool _browserChoicePreview;
     private readonly bool _approvalNotificationsPreview;
+    private readonly bool _educationDataPreview;
 
     public UpdateFeaturePreview() : this(UpdateHistory.Current.Version) { }
 
@@ -19,6 +20,7 @@ internal sealed class UpdateFeaturePreview : Control
     {
         _browserChoicePreview = version == "1.4.3";
         _approvalNotificationsPreview = version == "1.4.6";
+        _educationDataPreview = version == "1.4.8";
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         SetStyle(ControlStyles.Selectable, false);
@@ -26,6 +28,14 @@ internal sealed class UpdateFeaturePreview : Control
         BackColor = Color.White;
         TabStop = false;
         AccessibleRole = AccessibleRole.Graphic;
+        if (_educationDataPreview)
+        {
+            AccessibleName = "전북 교데통 내부승인 알림";
+            AccessibleDescription = "설정에서 ‘교데통 알림 받기 (전북)’를 켭니다. "
+                + "알림센터에서 새로 받은 승인 요청을 누르면 열려 있는 교데통 탭의 ‘내부승인 → 처리’로, "
+                + "보낸 요청의 처리 결과를 누르면 같은 탭의 ‘내부승인 → 요청’으로 이동합니다.";
+            return;
+        }
         if (_approvalNotificationsPreview)
         {
             AccessibleName = "결재 알림을 더 편하게 확인하세요";
@@ -59,6 +69,11 @@ internal sealed class UpdateFeaturePreview : Control
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.Clear(BackColor);
         var scale = Math.Min(Width / 532f, Height / 299f);
+        if (_educationDataPreview)
+        {
+            DrawEducationDataNotifications(graphics, scale);
+            return;
+        }
         if (_approvalNotificationsPreview)
         {
             DrawApprovalNotifications(graphics, scale);
@@ -129,6 +144,44 @@ internal sealed class UpdateFeaturePreview : Control
         DrawText(graphics, "이후 10분마다 확인 · 같은 보고서는 중복 알림 없음",
             R(24, 265, 484, 18), 11 * scale, Muted,
             alignment: TextFormatFlags.HorizontalCenter);
+    }
+
+    private static void DrawEducationDataNotifications(Graphics graphics, float scale)
+    {
+        Rectangle R(int x, int y, int width, int height) => new(
+            (int)Math.Round(x * scale), (int)Math.Round(y * scale),
+            (int)Math.Round(width * scale), (int)Math.Round(height * scale));
+        var border = Color.FromArgb(216, 226, 238);
+        var lightBlue = Color.FromArgb(235, 244, 255);
+        DrawSurface(graphics, R(1, 1, 530, 297), Color.FromArgb(247, 249, 252), border, 10 * scale);
+        DrawSurface(graphics, R(18, 18, 496, 59), Color.White, border, 7 * scale);
+        DrawText(graphics, "설정", R(34, 29, 56, 36), 16 * scale, Ink, bold: true);
+        DrawSurface(graphics, R(100, 37, 19, 19), Blue, Blue, 3 * scale);
+        using (var check = new Pen(Color.White, 2 * scale))
+            graphics.DrawLines(check, new[]
+            {
+                new PointF(104 * scale, 46 * scale), new PointF(108 * scale, 50 * scale),
+                new PointF(115 * scale, 42 * scale),
+            });
+        DrawText(graphics, "교데통 알림 받기 (전북)", R(128, 29, 366, 36), 16 * scale, Ink);
+
+        DrawText(graphics, "알림센터", R(25, 94, 211, 32), 16 * scale, Ink, bold: true);
+        DrawText(graphics, "열려 있는 교데통 탭", R(302, 94, 203, 32), 16 * scale, Ink, bold: true);
+
+        void DrawRoute(int y, string notification, string menu)
+        {
+            DrawSurface(graphics, R(18, y, 225, 57), lightBlue, border, 6 * scale);
+            DrawText(graphics, notification, R(31, y + 10, 198, 37), 15 * scale, Ink, bold: true);
+            DrawText(graphics, "→", R(248, y + 9, 39, 38), 19 * scale, Muted,
+                alignment: TextFormatFlags.HorizontalCenter);
+            DrawSurface(graphics, R(292, y, 222, 57), Color.White, border, 6 * scale);
+            DrawText(graphics, "내부승인", R(304, y + 10, 84, 37), 15 * scale, Ink);
+            DrawText(graphics, "›", R(386, y + 10, 25, 37), 17 * scale, Muted,
+                alignment: TextFormatFlags.HorizontalCenter);
+            DrawText(graphics, menu, R(421, y + 10, 76, 37), 16 * scale, Blue, bold: true);
+        }
+        DrawRoute(134, "새로 받은 승인 요청", "처리");
+        DrawRoute(207, "보낸 요청의 처리 결과", "요청");
     }
 
     private static void DrawApprovalNotifications(Graphics graphics, float scale)
