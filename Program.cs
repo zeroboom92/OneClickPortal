@@ -9,10 +9,18 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Contains("--education-data-approval-preview", StringComparer.OrdinalIgnoreCase))
+        int previewIndex = Array.FindIndex(args, arg => string.Equals(arg, "--education-data-approval-preview", StringComparison.OrdinalIgnoreCase));
+        if (previewIndex >= 0)
         {
             ApplicationConfiguration.Initialize();
-            using var simulation = new EducationDataApprovalPreviewForm();
+            var code = args.ElementAtOrDefault(previewIndex + 1) ?? AppPreferences.GetEducationOfficeCode();
+            var office = EducationOfficeCatalog.FindByCode(code);
+            if (office is null)
+            {
+                MessageBox.Show("교육청 코드를 확인해 주세요.", "교데통 모의 알림", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using var simulation = new EducationDataApprovalPreviewForm(office);
             Application.Run(simulation);
             return;
         }

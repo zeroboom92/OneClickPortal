@@ -111,8 +111,8 @@ namespace BrowserThumbnailPrototype{
   internal static bool Menu,ThrowMenuSave,Startup;internal static List<string> Writes=[];private static string office="TEST";
   internal static void Reset(){Menu=false;ThrowMenuSave=false;Startup=false;Writes.Clear();}
   public static bool IsNiceApprovalMenuEnabled()=>Menu;
-  public static bool AreEducationDataNotificationsEnabled()=>false;
-  public static void SetEducationDataNotificationsEnabled(bool enabled)=>Writes.Add("education:"+enabled);
+  public static bool AreEducationDataNotificationsEnabled(string officeCode)=>false;
+  public static void SetEducationDataNotificationsEnabled(string officeCode,bool enabled)=>Writes.Add("education:"+enabled);
   public static void SetNiceApprovalMenuEnabled(bool value){if(ThrowMenuSave)throw new IOException("test");Menu=value;Writes.Add("menu:"+value);}
   public static bool IsWindowsStartupEnabled()=>Startup;public static bool IsPortalAutoRefreshEnabled()=>true;
   public static bool IsUsageTelemetryEnabled()=>false;public static bool IsAlwaysOnTopEnabled()=>false;
@@ -131,10 +131,10 @@ namespace BrowserThumbnailPrototype{
   internal static DialogResult NextResult;internal static bool NextMenu,LastInitialMenu,NextStartup;internal static int Disposals;
   internal static PortalDisplayMode NextDisplay=PortalDisplayMode.TopDock;
   public SettingsForm(bool startup,bool refresh,bool telemetry,bool top,string office,int opacity,PortalDisplayMode display,
-    PortalBrowser browser=PortalBrowser.Edge,bool niceApprovalMenuEnabled=false,bool educationDataNotificationsEnabled=false){LastInitialMenu=niceApprovalMenuEnabled;NiceApprovalMenuEnabled=niceApprovalMenuEnabled;}
+    PortalBrowser browser=PortalBrowser.Edge,bool niceApprovalMenuEnabled=false,Func<string,bool>? readEducationDataPreference=null){LastInitialMenu=niceApprovalMenuEnabled;NiceApprovalMenuEnabled=niceApprovalMenuEnabled;}
   public event EventHandler? WindowOpacityPreviewChanged;
   public event EventHandler? EducationDataOpenRequested;
-  public bool EducationDataNotificationsEnabled=>false;
+  public IReadOnlyDictionary<string,bool> EducationDataChanges {get;} = new Dictionary<string,bool>();
   public bool NiceApprovalMenuEnabled{get;private set;}public bool WindowsStartupEnabled=>NextStartup;
   public bool PortalAutoRefreshEnabled=>true;public bool UsageTelemetryEnabled=>false;public bool AlwaysOnTopEnabled=>false;
   public string EducationOfficeCode=>"TEST";public int WindowOpacityPercent=>60;

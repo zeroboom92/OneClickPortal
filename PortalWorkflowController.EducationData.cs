@@ -23,37 +23,35 @@ internal sealed partial class PortalWorkflowController
         try
         {
             var targets = await DevToolsDiscovery.GetTargetsAsync(_devToolsPort, token);
-            if (targets.Any(target => IsEducationDataPage(target, null))) return true;
+            if (targets.Any(IsEducationDataPage)) return true;
 
             var portals = targets.Where(target => target.Type == "page"
                 && Uri.TryCreate(target.Url, UriKind.Absolute, out var uri)
                 && uri.UserInfo.Length == 0 && _educationOffice.PortalUri.IsBaseOf(uri)).ToArray();
             if (portals.Length != 1)
             {
-                AppLogger.Info("Connection", $"교데통 메뉴를 확인할 전북 업무포털 탭을 정하지 못했습니다 (포털 탭 {portals.Length}개).");
+                AppLogger.Info("Connection", $"교데통 메뉴를 확인할 {_educationOffice.Name} 업무포털 탭을 정하지 못했습니다 (포털 탭 {portals.Length}개).");
                 return false;
             }
 
             await using var session = await DevToolsSession.ConnectAsync(_devToolsPort, portals[0].Id, token);
-            var menu = await session.EvaluateStringAsync(EducationDataPortalMenuScript(false), token);
+            var menu = await session.EvaluateStringAsync(EducationDataPortalMenuScript(_educationOffice, false), token);
             if (string.IsNullOrEmpty(menu))
             {
-                AppLogger.Info("Connection", "전북 업무포털에서 실행할 교데통 메뉴를 하나로 확인하지 못했습니다.");
+                AppLogger.Info("Connection", $"{_educationOffice.Name} 업무포털에서 실행할 교데통 메뉴를 하나로 확인하지 못했습니다.");
                 return false;
             }
 
-            // The actual portal link can identify an existing service tab even if its title changed.
-            var menuHost = menu == "button" ? null : menu;
             targets = await DevToolsDiscovery.GetTargetsAsync(_devToolsPort, token);
-            if (targets.Any(target => IsEducationDataPage(target, menuHost))) return true;
+            if (targets.Any(IsEducationDataPage)) return true;
 
-            var opened = await session.EvaluateBooleanAsync(EducationDataPortalMenuScript(true, menu), true, token);
+            var opened = await session.EvaluateBooleanAsync(EducationDataPortalMenuScript(_educationOffice, true, menu), true, token);
             if (!opened) return false;
-            AppLogger.Info("Connection", "전북 업무포털의 교데통 메뉴를 실행했습니다.");
+            AppLogger.Info("Connection", $"{_educationOffice.Name} 업무포털의 교데통 메뉴를 실행했습니다.");
             while (true)
             {
                 targets = await DevToolsDiscovery.GetTargetsAsync(_devToolsPort, token);
-                if (targets.Any(target => IsEducationDataPage(target, menuHost))) return true;
+                if (targets.Any(IsEducationDataPage)) return true;
                 await Task.Delay(300, token);
             }
         }
@@ -69,27 +67,18 @@ internal sealed partial class PortalWorkflowController
         }
     }
 
-    private bool IsEducationDataPage(DevToolsTarget target, string? menuHost)
-    {
-        if (target.Type != "page" || EducationDataMonitorTabs.Contains(_devToolsPort, target.Id)
-            || !Uri.TryCreate(target.Url, UriKind.Absolute, out var uri)
-            || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0
-            || !uri.Host.EndsWith(".edmgr.kr", StringComparison.OrdinalIgnoreCase)) return false;
-        // Match an observed regional service tab even while it displays login or an inner work page.
-        if (uri.Host.Equals($"{_educationOffice.Code}.edmgr.kr", StringComparison.OrdinalIgnoreCase)) return true;
-        if (!uri.Host.Equals(menuHost, StringComparison.OrdinalIgnoreCase)) return false;
-        var firstLabel = uri.Host.Split('.')[0];
-        return !EducationOfficeCatalog.All.Any(office => !office.SupportsEducationDataNotifications
-            && office.Code.Equals(firstLabel, StringComparison.OrdinalIgnoreCase));
-    }
+    private bool IsEducationDataPage(DevToolsTarget target) =>
+        target.Type == "page" && !EducationDataMonitorTabs.Contains(_devToolsPort, target.Id)
+        && Uri.TryCreate(target.Url, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0
+        && uri.GetLeftPart(UriPartial.Authority).Equals(_educationOffice.EducationDataOrigin, StringComparison.OrdinalIgnoreCase);
 
     // Inspect and click through the same selector so a changed or ambiguous menu fails closed.
-    internal static string EducationDataPortalMenuScript(bool click, string? expectedMenu = null) => $$"""
+    internal static string EducationDataPortalMenuScript(EducationOffice office, bool click, string? expectedMenu = null) => $$"""
         (() => {
-          if (location.origin !== 'https://jbe.eduptl.kr') return '';
+          if (!location.href.startsWith({{JsonSerializer.Serialize(office.PortalUri.AbsoluteUri)}})) return '';
           const click = {{(click ? "true" : "false")}};
           const expectedMenu = {{JsonSerializer.Serialize(expectedMenu)}};
-          const otherOffices = {{JsonSerializer.Serialize(EducationOfficeCatalog.All.Where(office => !office.SupportsEducationDataNotifications).Select(office => office.Code))}};
+          const serviceOrigin = {{JsonSerializer.Serialize(office.EducationDataOrigin)}};
           const names = ['교육행정데이터통합관리', '교육행정데이터통합관리시스템', '교데통',
             '교육행정데이터통합관리(교데통)', '교육행정데이터통합관리시스템(교데통)',
             '교데통(교육행정데이터통합관리)', '교데통(교육행정데이터통합관리시스템)'];
@@ -114,11 +103,10 @@ internal sealed partial class PortalWorkflowController
               if (href) {
                 let url;
                 try { url = new URL(href, doc.baseURI); } catch { continue; }
-                if (url.username || url.password) continue;
+                if (url.username || url.password || (url.protocol !== 'https:' && url.protocol !== 'javascript:')) continue;
                 navigation = url.protocol === 'https:' && !href.trimStart().startsWith('#');
                 if (url.protocol !== 'javascript:' && url.origin !== location.origin) {
-                  if (url.protocol !== 'https:' || !url.hostname.endsWith('.edmgr.kr')
-                      || url.port || otherOffices.includes(url.hostname.split('.')[0])) continue;
+                  if (url.origin !== serviceOrigin) continue;
                   host = url.hostname;
                 }
               }

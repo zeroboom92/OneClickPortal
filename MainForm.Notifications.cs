@@ -35,7 +35,7 @@ public sealed partial class MainForm
         _notificationsButton.AccessibleName = $"알림 · 미확인 {unread:N0}건";
         _notificationsButton.AccessibleDescription = _studentNotificationPreview
             ? "모의 신청서·결석신고서·보고서 알림을 누르면 실제 나이스 메뉴를 조회합니다."
-            : "에듀파인·나이스 결재대기, 교외체험학습 보고서, 결석신고서와 전북 교데통 내부승인 알림을 확인합니다.";
+            : "에듀파인·나이스 결재대기, 교외체험학습 보고서, 결석신고서와 소속 교육청의 교데통 내부승인 알림을 확인합니다.";
         _notificationMenuItem.Text = unread == 0 ? "알림" : $"알림 · 미확인 {unread:N0}건";
         _trayIcon.Text = unread == 0 ? "원클릭 업무포털 · 클릭하여 열기" : $"원클릭 업무포털 · 미확인 알림 {unread:N0}건";
         RefreshNotificationSourceStatus();
@@ -93,23 +93,29 @@ public sealed partial class MainForm
 
     internal void ShowNotificationCenter() => OpenNotificationCenter();
 
-    private Task<bool> OpenEducationDataNotificationAsync(NotificationKind kind)
+    private Task<bool> OpenEducationDataNotificationAsync(PortalNotification entry)
     {
         if (_workflowRunning)
         {
             ShowSessionNotice("교데통 내부승인", "진행 중인 업무가 끝나면 알림을 다시 눌러 주세요.");
             return Task.FromResult(false);
         }
-        if (!IsBrowserConnected() || !EducationOfficeCatalog.GetByCode(AppPreferences.GetEducationOfficeCode()).SupportsEducationDataNotifications)
+        var office = EducationOfficeCatalog.FindByCode(entry.EducationOfficeCode);
+        if (office is null)
         {
-            ShowSessionNotice("교데통 내부승인", "전북 업무포털에 연결한 뒤 알림을 다시 눌러 주세요.");
+            ShowSessionNotice("교데통 내부승인", "이 알림의 소속 교육청을 확인할 수 없습니다.");
             return Task.FromResult(false);
         }
-        var task = kind switch
+        if (!IsBrowserConnected() || office.Code != _connectedEducationOfficeCode || office.Code != AppPreferences.GetEducationOfficeCode())
+        {
+            ShowSessionNotice("교데통 내부승인", $"{office.Name} 업무포털에 연결한 뒤 알림을 다시 눌러 주세요.");
+            return Task.FromResult(false);
+        }
+        var task = entry.Kind switch
         {
             NotificationKind.EducationDataRequest => PortalTaskKind.EducationDataIncoming,
             NotificationKind.EducationDataResult => PortalTaskKind.EducationDataOutgoing,
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            _ => throw new ArgumentOutOfRangeException(nameof(entry)),
         };
         return RunWorkflowAsync(task);
     }

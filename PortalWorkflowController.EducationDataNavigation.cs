@@ -4,22 +4,23 @@ namespace BrowserThumbnailPrototype;
 
 internal sealed partial class PortalWorkflowController
 {
-    private const string EducationDataMonitorPageScript = """
-        (() => globalThis[Symbol.for('OneClickPortal.EducationDataApprovalMonitor')]?.adopted === false)()
+    private string EducationDataUnavailablePageScript => $$"""
+        (() => !location.href.startsWith({{JsonSerializer.Serialize(_educationOffice.EducationDataOrigin + "/")}})
+            || globalThis[Symbol.for('OneClickPortal.EducationDataApprovalMonitor')]?.adopted === false)()
         """;
 
     public async Task<WorkflowResult> OpenEducationDataApprovalAsync(bool incoming, CancellationToken cancellationToken)
     {
         if (!_educationOffice.SupportsEducationDataNotifications)
-            throw new InvalidOperationException("전북 업무포털에 연결한 뒤 교데통 알림을 열어 주세요.");
+            throw new InvalidOperationException("소속 교육청 업무포털에 연결한 뒤 교데통 알림을 열어 주세요.");
 
         var title = incoming ? "내부승인 처리" : "내부승인 요청";
         _reportProgress($"교데통 {title} 목록을 여는 중");
         var target = await FindEducationDataUserTabAsync(cancellationToken)
-            ?? throw new InvalidOperationException("열려 있는 전북 교데통 탭이 없습니다. 업무포털에서 교데통을 연 뒤 알림을 다시 눌러 주세요.");
+            ?? throw new InvalidOperationException($"열려 있는 {_educationOffice.Name} 교데통 탭이 없습니다. 업무포털에서 교데통을 연 뒤 알림을 다시 눌러 주세요.");
 
         await using var session = await DevToolsSession.ConnectAsync(_devToolsPort, target.Id, cancellationToken);
-        if (await session.EvaluateBooleanAsync(EducationDataMonitorPageScript, cancellationToken: cancellationToken))
+        if (await session.EvaluateBooleanAsync(EducationDataUnavailablePageScript, cancellationToken: cancellationToken))
             throw new InvalidOperationException("교데통 사용자 탭을 열고 다시 눌러 주세요.");
         await session.ResumeBackgroundPageAsync(cancellationToken);
         await PrepareBrowserForUserAsync(session, cancellationToken);
@@ -27,7 +28,7 @@ internal sealed partial class PortalWorkflowController
         var clicked = false;
         while (true)
         {
-            var result = await session.EvaluateAsync(EducationDataApprovalNavigationScript(incoming, !clicked),
+            var result = await session.EvaluateAsync(EducationDataApprovalNavigationScript(_educationOffice, incoming, !clicked),
                 userGesture: !clicked, cancellationToken: cancellationToken);
             switch (result.ValueKind == JsonValueKind.String ? result.GetString() : null)
             {
@@ -46,7 +47,7 @@ internal sealed partial class PortalWorkflowController
                 case "monitor":
                     throw new InvalidOperationException("교데통 사용자 탭을 열고 다시 눌러 주세요.");
                 case "login":
-                    throw new InvalidOperationException("전북 교데통에 로그인한 뒤 다시 눌러 주세요.");
+                    throw new InvalidOperationException($"{_educationOffice.Name} 교데통에 로그인한 뒤 다시 눌러 주세요.");
                 default:
                     throw new InvalidOperationException($"교데통에서 {title} 메뉴를 확인하지 못했습니다.");
             }
@@ -60,12 +61,12 @@ internal sealed partial class PortalWorkflowController
     {
         var targets = await DevToolsDiscovery.GetTargetsAsync(_devToolsPort, token);
         var candidates = new List<DevToolsTarget>();
-        foreach (var target in targets.Where(target => IsEducationDataPage(target, null)))
+        foreach (var target in targets.Where(IsEducationDataPage))
         {
             // Standalone simulations can share the signed-in browser with a different
             // app process. Its observation tab is identifiable before foreground activation.
             await using var session = await DevToolsSession.ConnectAsync(_devToolsPort, target.Id, token);
-            if (!await session.EvaluateBooleanAsync(EducationDataMonitorPageScript, cancellationToken: token))
+            if (!await session.EvaluateBooleanAsync(EducationDataUnavailablePageScript, cancellationToken: token))
                 candidates.Add(target);
         }
         if (candidates.Count < 2) return candidates.FirstOrDefault();
@@ -76,7 +77,7 @@ internal sealed partial class PortalWorkflowController
         foreach (var target in candidates)
         {
             await using var session = await DevToolsSession.ConnectAsync(_devToolsPort, target.Id, token);
-            var info = await session.EvaluateAsync(EducationDataTabInspectionScript, cancellationToken: token);
+            var info = await session.EvaluateAsync(EducationDataTabInspectionScript(_educationOffice), cancellationToken: token);
             if (info.ValueKind != JsonValueKind.Object || !info.TryGetProperty("scope", out var scopeValue)
                 || scopeValue.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(scopeValue.GetString())
                 || sharedScope is not null && sharedScope != scopeValue.GetString())
@@ -94,11 +95,12 @@ internal sealed partial class PortalWorkflowController
         return selected;
     }
 
-    internal const string EducationDataTabInspectionScript = """
+    internal static string EducationDataTabInspectionScript(EducationOffice office) => $$"""
         (async () => {
           const info = { scope: '', visible: document.visibilityState === 'visible', focused: document.hasFocus() };
           try {
-            if (location.origin !== 'https://jbe.edmgr.kr' || location.pathname !== '/taskPotlMain'
+            if (!location.href.startsWith({{JsonSerializer.Serialize(office.EducationDataOrigin + "/")}})
+                || location.pathname !== '/taskPotlMain'
                 || globalThis[Symbol.for('OneClickPortal.EducationDataApprovalMonitor')]?.adopted === false) return info;
             const platform = globalThis.cpr?.core?.Platform?.INSTANCE;
             const roots = Object.values(platform?.getAllRunningAppInstances?.() || {})
@@ -108,7 +110,7 @@ internal sealed partial class PortalWorkflowController
             const user = String(session?.getValue('userId') || '').trim();
             const office = String(session?.getValue('ognzCd') || '').trim();
             if (!user || !office) return info;
-            const bytes = new TextEncoder().encode(JSON.stringify([user, office]));
+            const bytes = new TextEncoder().encode(JSON.stringify([location.origin, user, office]));
             const digest = await crypto.subtle.digest('SHA-256', bytes);
             info.scope = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
           } catch { /* Unknown scopes cannot be used to choose between open accounts. */ }
@@ -116,11 +118,12 @@ internal sealed partial class PortalWorkflowController
         })()
         """;
 
-    internal static string EducationDataApprovalNavigationScript(bool incoming, bool open) => $$"""
+    internal static string EducationDataApprovalNavigationScript(EducationOffice office, bool incoming, bool open) => $$"""
         (() => {
           try {
             if (globalThis[Symbol.for('OneClickPortal.EducationDataApprovalMonitor')]?.adopted === false) return 'monitor';
-            if (location.origin !== 'https://jbe.edmgr.kr' || location.pathname !== '/taskPotlMain') return 'login';
+            if (!location.href.startsWith({{JsonSerializer.Serialize(office.EducationDataOrigin + "/")}})
+                || location.pathname !== '/taskPotlMain') return 'login';
             const incoming = {{(incoming ? "true" : "false")}};
             const open = {{(open ? "true" : "false")}};
             const visible = el => {

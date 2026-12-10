@@ -74,17 +74,26 @@ internal static class AppPreferences
         key.SetValue(NotificationPopupsValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
-    public static bool AreEducationDataNotificationsEnabled()
+    private static string? GetEducationDataPreferenceName(string officeCode)
     {
-        using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
-        return key?.GetValue(EducationDataNotificationsValueName) is 1;
+        var office = EducationOfficeCatalog.FindByCode(officeCode);
+        if (office is null) return null;
+        // The original preference was offered exclusively to Jeonbuk users.
+        return office.Code == "jbe" ? EducationDataNotificationsValueName : $"{EducationDataNotificationsValueName}.{office.Code}";
     }
 
-    public static void SetEducationDataNotificationsEnabled(bool enabled)
+    public static bool AreEducationDataNotificationsEnabled(string officeCode)
     {
+        using var key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: false);
+        return GetEducationDataPreferenceName(officeCode) is string name && key?.GetValue(name) is 1;
+    }
+
+    public static void SetEducationDataNotificationsEnabled(string officeCode, bool enabled)
+    {
+        var name = GetEducationDataPreferenceName(officeCode) ?? throw new ArgumentOutOfRangeException(nameof(officeCode));
         using var key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath, writable: true)
             ?? throw new InvalidOperationException("교데통 알림 설정을 저장하지 못했습니다.");
-        key.SetValue(EducationDataNotificationsValueName, enabled ? 1 : 0, RegistryValueKind.DWord);
+        key.SetValue(name, enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
     public static string? GetLastAcknowledgedUpdateVersion()

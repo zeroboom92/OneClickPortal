@@ -78,6 +78,7 @@ test('actual WinForms notification list and production seed/store/gate code hand
           <Compile Include="${xml(resolve(root, 'NotificationCenter.cs'))}" Link="NotificationCenter.cs" />
           <Compile Include="${xml(resolve(root, 'AppRelease.cs'))}" Link="AppRelease.cs" />
           <Compile Include="${xml(resolve(root, 'NotificationCenterForm.cs'))}" Link="NotificationCenterForm.cs" />
+          <Compile Include="${xml(resolve(root, 'EducationOffice.cs'))}" Link="EducationOffice.cs" />
         </ItemGroup>
       </Project>`);
       await writeFile(join(directory, 'Program.cs'), probe

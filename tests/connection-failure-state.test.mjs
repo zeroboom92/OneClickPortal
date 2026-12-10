@@ -66,6 +66,7 @@ class Probe
     private IntPtr _sourceWindow = new(123);
     private bool _sourceTransparent = true;
     private string? _connectedProcessName = "Edge";
+    private string? _connectedEducationOfficeCode = "gbe";
     private int? _devToolsPort;
     private long _connectionGeneration = 4;
     private bool _workflowRunning = true;
@@ -84,7 +85,7 @@ class Probe
     {
         ResetFailedBrowserConnection();
         Check(_sourceWindow == IntPtr.Zero && !_sourceTransparent && _connectedProcessName is null
-            && _devToolsPort is null && _connectionGeneration == 5, "Failed connection was retained.");
+            && _devToolsPort is null && _connectedEducationOfficeCode is null && _connectionGeneration == 5, "Failed connection was retained.");
         _workflowRunning = false;
         UpdateConnectionControls();
         Check(_connectButton.Text == "연결" && _connectButton.Enabled && _browserWindows.Enabled

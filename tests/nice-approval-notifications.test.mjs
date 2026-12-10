@@ -18,7 +18,7 @@ test('Nice approval alerts use independent baselines, safe durable history and a
       const project = join(directory, 'Probe.csproj');
       await writeFile(project, `<Project Sdk="Microsoft.NET.Sdk">
         <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-        <ItemGroup>${['NotificationCenter.cs', 'NotificationCenterForm.cs', 'AppRelease.cs']
+        <ItemGroup>${['NotificationCenter.cs', 'NotificationCenterForm.cs', 'EducationOffice.cs', 'AppRelease.cs']
           .map(name => `<Compile Include="${xml(resolve(root, name))}" Link="${name}" />`).join('')}</ItemGroup>
       </Project>`);
       await writeFile(join(directory, 'Program.cs'), probe);

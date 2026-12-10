@@ -7,6 +7,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _portalAutoRefreshCheckBox = new();
     private readonly CheckBox _educationDataNotificationsCheckBox = new();
     private readonly Label _educationDataHint = new();
+    private readonly Dictionary<string, bool> _educationDataChanges = new(StringComparer.OrdinalIgnoreCase);
     private readonly CheckBox _usageTelemetryCheckBox = new();
     private readonly CheckBox _alwaysOnTopCheckBox = new();
     private readonly CheckBox _niceApprovalMenuCheckBox = new();
@@ -32,7 +33,7 @@ internal sealed class SettingsForm : Form
         PortalDisplayMode displayMode,
         PortalBrowser loginBrowser = PortalBrowser.Edge,
         bool niceApprovalMenuEnabled = false,
-        bool educationDataNotificationsEnabled = false)
+        Func<string, bool>? readEducationDataPreference = null)
     {
         Text = "설정";
         StartPosition = FormStartPosition.CenterScreen;
@@ -109,7 +110,6 @@ internal sealed class SettingsForm : Form
         _loginBrowserComboBox.SelectedIndex = loginBrowser == PortalBrowser.Chrome ? 1 : 0;
         optionsPanel.Controls.Add(_loginBrowserComboBox);
 
-        _educationDataNotificationsCheckBox.Text = "교데통 알림 받기 (전북)";
         _educationDataNotificationsCheckBox.AutoSize = true;
         _educationDataNotificationsCheckBox.Location = new Point(16, 78);
         _educationDataNotificationsCheckBox.BackColor = Color.Transparent;
@@ -122,18 +122,17 @@ internal sealed class SettingsForm : Form
 
         void UpdateEducationDataOption()
         {
-            var supported = _educationOfficeComboBox.SelectedItem is EducationOffice { SupportsEducationDataNotifications: true };
-            _educationDataNotificationsCheckBox.Enabled = supported;
-            _educationDataNotificationsCheckBox.Checked = supported && educationDataNotificationsEnabled;
-            SetEducationDataHint(supported ? EducationDataDefaultHint : "전북 교육청을 선택하면 사용할 수 있습니다.");
+            var office = (EducationOffice)_educationOfficeComboBox.SelectedItem!;
+            _educationDataNotificationsCheckBox.Text = $"교데통 알림 받기 ({office.Name})";
+            _educationDataNotificationsCheckBox.Enabled = office.SupportsEducationDataNotifications;
+            _educationDataNotificationsCheckBox.Checked = office.SupportsEducationDataNotifications &&
+                (_educationDataChanges.TryGetValue(office.Code, out var enabled)
+                    ? enabled : readEducationDataPreference?.Invoke(office.Code) == true);
+            SetEducationDataHint(EducationDataDefaultHint);
         }
-        _educationDataNotificationsCheckBox.CheckedChanged += (_, _) =>
-        {
-            if (_educationDataNotificationsCheckBox.Enabled)
-                educationDataNotificationsEnabled = _educationDataNotificationsCheckBox.Checked;
-        };
         _educationDataNotificationsCheckBox.Click += (_, _) =>
         {
+            _educationDataChanges[EducationOfficeCode] = _educationDataNotificationsCheckBox.Checked;
             if (_educationDataNotificationsCheckBox.Checked)
                 EducationDataOpenRequested?.Invoke(this, EventArgs.Empty);
             else
@@ -339,6 +338,8 @@ internal sealed class SettingsForm : Form
     public bool WindowsStartupEnabled => _windowsStartupCheckBox.Checked;
 
     public bool PortalAutoRefreshEnabled => _portalAutoRefreshCheckBox.Checked;
+
+    public IReadOnlyDictionary<string, bool> EducationDataChanges => _educationDataChanges;
 
     public bool EducationDataNotificationsEnabled => _educationDataNotificationsCheckBox.Checked;
 

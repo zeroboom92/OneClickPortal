@@ -18,7 +18,7 @@ internal sealed class NotificationCenterForm : Form
     private readonly Font _closeFont = new("Segoe UI", 13F);
 
     public event Action<NotificationKind>? OpenRequested;
-    public Func<NotificationKind, Task<bool>>? OpenEducationDataSourceAsync { get; set; }
+    public Func<PortalNotification, Task<bool>>? OpenEducationDataSourceAsync { get; set; }
     private bool _openingEducationData;
 
     public NotificationCenterForm(NotificationCenter center, Func<NotificationKind, bool>? canOpen = null,
@@ -232,7 +232,7 @@ internal sealed class NotificationCenterForm : Form
             _openingEducationData = true;
             try
             {
-                if (await open(entry.Kind)) _center.MarkRead(entry.Id);
+                if (await open(entry)) _center.MarkRead(entry.Id);
             }
             catch (OperationCanceledException) { }
             catch (Exception exception)
@@ -297,8 +297,8 @@ internal sealed class NotificationCenterForm : Form
     {
         NotificationKind.Approval => $"에듀파인 결재대기 {entry.ItemCount:N0}건",
         NotificationKind.NiceApproval => $"나이스 결재대기 {entry.ItemCount:N0}건",
-        NotificationKind.EducationDataRequest => $"교데통 내부승인 새 요청 {entry.ItemCount:N0}건",
-        NotificationKind.EducationDataResult => $"교데통 내부승인 처리 결과 변경 {entry.ItemCount:N0}건",
+        NotificationKind.EducationDataRequest => $"{EducationOfficeCatalog.FindByCode(entry.EducationOfficeCode)?.Name ?? "교육청 미상"} 교데통 내부승인 새 요청 {entry.ItemCount:N0}건",
+        NotificationKind.EducationDataResult => $"{EducationOfficeCatalog.FindByCode(entry.EducationOfficeCode)?.Name ?? "교육청 미상"} 교데통 내부승인 처리 결과 변경 {entry.ItemCount:N0}건",
         NotificationKind.FieldTrip => $"교외체험학습 신청 {entry.ItemCount:N0}건",
         NotificationKind.Absence => $"결석신고서 제출 {entry.ItemCount:N0}건",
         NotificationKind.AbsencePending => $"결석신고서 접수대기 {entry.ItemCount:N0}건",

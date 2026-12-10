@@ -73,7 +73,7 @@ internal static class Program
     {
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\OneClickPortal", writable: false);
         if (key is null) return "KEY-MISSING";
-        return JsonSerializer.Serialize(new[] { LegacyValue, MenuValue }.Select(name =>
+        return JsonSerializer.Serialize(new[] { LegacyValue, MenuValue, "EducationDataNotifications", "EducationDataNotifications.gbe" }.Select(name =>
         {
             var exists = key.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase);
             return new { Name = name, Exists = exists, Kind = exists ? (RegistryValueKind?)key.GetValueKind(name) : null,
@@ -161,6 +161,16 @@ internal static class Program
             using (var key = Registry.CurrentUser.CreateSubKey(TestSettings, writable: true))
             {
                 key.SetValue("ExistingSetting", "PRESERVE", RegistryValueKind.String);
+                key.SetValue("EducationDataNotifications", 1, RegistryValueKind.DWord);
+                foreach (var office in EducationOfficeCatalog.All)
+                    Check(AppPreferences.AreEducationDataNotificationsEnabled(office.Code) == (office.Code == "jbe"),
+                        "Legacy education data opt-in transferred to " + office.Code);
+                Check(!AppPreferences.AreEducationDataNotificationsEnabled("unknown"), "Unknown office inherited Jeonbuk");
+                AppPreferences.SetEducationDataNotificationsEnabled("GBE", true);
+                Check(AppPreferences.AreEducationDataNotificationsEnabled("gbe"), "Gyeongbuk opt-in failed");
+                AppPreferences.SetEducationDataNotificationsEnabled("jbe", false);
+                Check(key.GetValue("EducationDataNotifications") is 0 && AppPreferences.AreEducationDataNotificationsEnabled("gbe"),
+                    "Jeonbuk preference migration altered another office or abandoned the original key");
                 Check(!AppPreferences.IsNiceApprovalMenuEnabled(), "Missing menu value did not default off.");
                 foreach (var legacy in new (object Value, RegistryValueKind Kind)[]
                 {

@@ -7,6 +7,7 @@ internal sealed class EducationDataApprovalPreviewForm : Form
     private readonly string _historyPath = Path.Combine(Path.GetTempPath(),
         $"OneClickPortal-education-data-preview-{Guid.NewGuid():N}.json");
     private readonly NotificationCenter _center;
+    private readonly EducationOffice _office;
     private readonly List<string> _incomingIds = [];
     private string _outgoingStatus = "대기";
     private readonly Label _source = new() { AutoSize = true };
@@ -16,12 +17,13 @@ internal sealed class EducationDataApprovalPreviewForm : Form
     private NotificationCenterForm? _notificationWindow;
     private CancellationTokenSource? _navigation;
 
-    public EducationDataApprovalPreviewForm()
+    public EducationDataApprovalPreviewForm(EducationOffice office)
     {
+        _office = office;
         _center = new NotificationCenter(_historyPath);
         _previewTray.BalloonTipClicked += (_, _) => OpenNotificationCenter();
         _previewTray.Click += (_, _) => OpenNotificationCenter();
-        Text = "전북 교데통 내부승인 · 모의 알림 이동 시험";
+        Text = $"{office.Name} 교데통 내부승인 · 모의 알림 이동 시험";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.White;
@@ -39,7 +41,7 @@ internal sealed class EducationDataApprovalPreviewForm : Form
 
         layout.Controls.Add(new Label
         {
-            AutoSize = true, Text = "모의 알림을 만든 뒤 알림센터에서 누르면, 열려 있는 전북 교데통 탭에서 해당 목록으로 이동합니다.",
+            AutoSize = true, Text = $"모의 알림을 만든 뒤 알림센터에서 누르면, 열려 있는 {office.Name} 교데통 탭에서 해당 목록으로 이동합니다.",
             Margin = new Padding(3, 0, 3, 12),
         }, 0, 0);
         layout.Controls.Add(_source, 0, 1);
@@ -109,7 +111,7 @@ internal sealed class EducationDataApprovalPreviewForm : Form
     private void Observe(bool initial = false)
     {
         var added = _center.ObserveEducationDataApprovals(Scope, _incomingIds,
-            [new EducationDataApprovalResult(OutgoingId, _outgoingStatus)]);
+            [new EducationDataApprovalResult(OutgoingId, _outgoingStatus)], officeCode: _office.Code);
         _source.Text = $"받은 승인 요청 {_incomingIds.Count}건     내가 보낸 모의 요청 1건 · {_outgoingStatus}";
         _summary.Text = initial
             ? "첫 조회를 마쳤습니다. 지금부터 생기는 변경을 알립니다."
@@ -151,16 +153,16 @@ internal sealed class EducationDataApprovalPreviewForm : Form
         window.Show(this);
     }
 
-    private async Task<bool> OpenEducationDataSourceAsync(NotificationKind kind)
+    private async Task<bool> OpenEducationDataSourceAsync(PortalNotification entry)
     {
-        if (kind is not (NotificationKind.EducationDataRequest or NotificationKind.EducationDataResult)
+        if (entry.EducationOfficeCode != _office.Code || entry.Kind is not (NotificationKind.EducationDataRequest or NotificationKind.EducationDataResult)
             || _navigation is not null || IsDisposed || Disposing) return false;
         using var navigation = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         _navigation = navigation;
-        var incoming = kind == NotificationKind.EducationDataRequest;
+        var incoming = entry.Kind == NotificationKind.EducationDataRequest;
         try
         {
-            await EducationDataPreviewNavigation.OpenAsync(incoming, navigation.Token);
+            await EducationDataPreviewNavigation.OpenAsync(_office, incoming, navigation.Token);
             if (IsDisposed || Disposing || navigation.IsCancellationRequested) return false;
             _summary.Text = incoming ? "실제 교데통 승인처리 목록을 열었습니다." : "실제 교데통 승인요청 목록을 열었습니다.";
             return true;
@@ -172,7 +174,7 @@ internal sealed class EducationDataApprovalPreviewForm : Form
             {
                 InvalidOperationException => exception.Message,
                 TimeoutException or OperationCanceledException => "교데통 화면을 여는 시간이 초과됐습니다. 로그인 상태를 확인하고 알림을 다시 눌러 주세요.",
-                _ => "교데통 화면을 열지 못했습니다. 원클릭의 전북 업무포털 연결을 확인한 뒤 다시 눌러 주세요.",
+                _ => $"교데통 화면을 열지 못했습니다. 원클릭의 {_office.Name} 업무포털 연결을 확인한 뒤 다시 눌러 주세요.",
             };
             if (!IsDisposed && !Disposing) _summary.Text = message;
             throw new InvalidOperationException(message, exception);

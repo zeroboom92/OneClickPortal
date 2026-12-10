@@ -28,14 +28,13 @@ after(async () => {
 });
 
 const row = (id, status = '대기') => ({ dmndId: id, aprvPrgrsSttsNm: status });
-const origin = 'https://jbe.edmgr.kr';
+const serviceUrl = code => `https://${code}.edmgr.kr/taskPotlMain`;
 
-function portal() {
+function portal(url, actions) {
   let scenario, incoming, page, previousPage, filter, user, handlers, visits, mounted = false;
   const savedPages = { received: 1, sent: 1 };
   const defaultStates = 'mock-pending,mock-approved';
   let selectedStates = defaultStates;
-  const actions = [];
   const name = () => incoming ? 'received' : 'sent';
   const view = () => (incoming ? scenario.received : scenario.sent) ?? {};
   const records = () => {
@@ -126,24 +125,31 @@ function portal() {
     } };
   class CSelectionEvent { constructor(type, data) { this.type = type; Object.assign(this, data); } }
   const context = vm.createContext({ crypto: webcrypto, TextEncoder, setTimeout, clearTimeout,
-    location: new URL(origin + '/taskPotlMain'), document, getComputedStyle: () => ({ visibility: 'visible' }),
+    location: new URL(url), document, addEventListener() {}, getComputedStyle: () => ({ visibility: 'visible' }),
     cpr: { core: { Platform: { INSTANCE: { getAllRunningAppInstances: () => mounted ? { root, app } : { root } } } }, events: { CSelectionEvent } } });
+  vm.runInContext('globalThis.window = globalThis', context);
   return {
-    actions, reset(next) {
+    reset(next) {
       scenario = next;
       if (!mounted) { incoming = true; page = savedPages.received; filter = 'R'; }
       user = view().account ?? 'user-one';
       handlers = new Map(); visits = { received: 0, sent: 0 };
     },
-    evaluate: expression => vm.runInContext(expression, context),
+    evaluate(expression, pageUrl) {
+      context.location = new URL(pageUrl);
+      return vm.runInContext(expression, context);
+    },
   };
 }
 
 // The production C# reader sends its actual generated scripts here. Only browser transport and
 // site controls are synthetic; parsing, pagination, hashing and observation run end to end.
 async function observe(scenarios) {
-  const site = portal(), observations = [];
-  const process = spawn('dotnet', [join(dir, 'bin/Release/net8.0/Probe.dll'), String(scenarios.length),
+  const sites = new Map(), actions = [], observations = [];
+  let current;
+  const polls = scenarios.map(s => ({ Code: s.code ?? 'jbe', UserUrls: s.userUrls ?? [serviceUrl('jbe')],
+    MovedMonitorUrl: s.movedMonitorUrl }));
+  const process = spawn('dotnet', [join(dir, 'bin/Release/net8.0/Probe.dll'), JSON.stringify(polls),
     join(dir, 'history-' + webcrypto.randomUUID() + '.json')], { stdio: 'pipe', windowsHide: true });
   let stderr = '';
   process.stderr.on('data', chunk => { stderr += chunk; });
@@ -153,15 +159,26 @@ async function observe(scenarios) {
     for await (const line of createInterface({ input: process.stdout, crlfDelay: Infinity })) {
       const msg = JSON.parse(line);
       if ('poll' in msg) {
-        site.actions.push(['poll', msg.poll]);
-        site.reset(scenarios[msg.poll]);
-      }
-      else if (msg.script) process.stdin.write(JSON.stringify(await site.evaluate(msg.script)) + '\n');
-      else observations.push(msg);
+        actions.push(['poll', msg.poll]);
+        current = scenarios[msg.poll];
+        for (const site of sites.values()) site.reset(current);
+      } else if (msg.created) {
+        actions.push(['create', msg.created, msg.url]);
+        const site = portal(msg.url, actions);
+        site.reset(current);
+        sites.set(msg.created, site);
+      } else if (msg.closed) {
+        actions.push(['close', msg.closed]);
+        assert.ok(sites.delete(msg.closed));
+      } else if (msg.script) {
+        const url = msg.ownership ? current.ownershipUrl : current.viewUrl;
+        const value = await sites.get(msg.id).evaluate(msg.script, url ?? msg.url);
+        process.stdin.write(JSON.stringify(value) + '\n');
+      } else observations.push(msg);
     }
     assert.equal(await done, 0, stderr);
     assert.equal(stderr, '', 'unexpected reader diagnostics');
-    return { observations, actions: site.actions };
+    return { observations, actions };
   } finally {
     clearTimeout(timeout);
     if (process.exitCode === null && !process.killed) process.kill();
@@ -219,6 +236,80 @@ test('successful empty views, filter and transport failures, duplicate IDs, and 
   assert.ok(observations.every(observation => observation.alerts.length === 0));
 });
 
+test('Jeonbuk and Gyeongbuk use their own observation tab and baseline on the same connection', async () => {
+  const userUrls = [serviceUrl('jbe'), serviceUrl('gbe')];
+  const same = { userUrls, received: { rows: [row('shared-request')] }, sent: { rows: [row('shared-result')] } };
+  const jeonbuk = { ...same, code: 'jbe' }, gyeongbuk = { ...same, code: 'gbe' };
+  const changed = { ...gyeongbuk, received: { rows: [row('shared-request'), row('new-request')] },
+    sent: { rows: [row('shared-result', '승인완료')] } };
+  const { observations: [first, switched, later, returned], actions } = await observe([jeonbuk, gyeongbuk, changed, jeonbuk]);
+  for (const sample of [first, switched, returned]) {
+    assert.match(sample.result.Scope, /^[0-9a-f]{64}$/);
+    assert.deepEqual(sample.alerts, []);
+  }
+  assert.notEqual(first.result.Scope, switched.result.Scope);
+  assert.equal(returned.result.Scope, first.result.Scope);
+  assert.equal(later.result.Scope, switched.result.Scope);
+  assert.deepEqual(later.alerts.sort(), ['EducationDataRequest', 'EducationDataResult']);
+  assert.deepEqual(actions.filter(([kind]) => ['create', 'close'].includes(kind)), [
+    ['create', 'monitor-1', serviceUrl('jbe')], ['close', 'monitor-1'],
+    ['create', 'monitor-2', serviceUrl('gbe')], ['close', 'monitor-2'],
+    ['create', 'monitor-3', serviceUrl('jbe')], ['close', 'monitor-3'],
+  ]);
+});
+
+test('monitor requires the expected service page and stops if a tab changes region', async () => {
+  const wrongTabs = [serviceUrl('jbe'), 'http://gbe.edmgr.kr/taskPotlMain', 'https://gbe.edmgr.kr:8443/taskPotlMain',
+    'https://gbe.edmgr.kr.example/taskPotlMain', 'https://example@gbe.edmgr.kr/taskPotlMain', 'https://gbe.edmgr.kr/login'];
+  const missing = await observe([{ code: 'gbe', userUrls: wrongTabs }]);
+  assert.equal(missing.observations[0].result.Scope, null);
+  assert.match(missing.observations[0].result.Status, /경북/);
+  assert.deepEqual(missing.actions, [['poll', 0]]);
+
+  const both = [serviceUrl('gbe'), serviceUrl('jbe')];
+  for (const mismatch of [{ ownershipUrl: serviceUrl('jbe') }, { viewUrl: serviceUrl('jbe') },
+    { viewUrl: 'https://gbe.edmgr.kr/login' }, { viewUrl: 'https://example@gbe.edmgr.kr/taskPotlMain' }]) {
+    const rejected = await observe([{ code: 'gbe', userUrls: both, ...mismatch }]);
+    assert.equal(rejected.observations[0].result.Scope, null);
+    assert.ok(!rejected.actions.some(([kind, op]) => kind === 'open' || op === 'query'));
+    if (mismatch.ownershipUrl) assert.ok(!rejected.actions.some(([kind]) => kind === 'close'));
+  }
+
+  const moved = await observe([{ code: 'jbe', userUrls: both },
+    { code: 'gbe', userUrls: both, movedMonitorUrl: serviceUrl('gbe') }]);
+  assert.deepEqual(moved.actions.filter(([kind]) => kind === 'close'), [['close', 'monitor-2']]);
+});
+
+test('a repurposed helper is released and the selected office resumes in its own tab', async () => {
+  const jeonbuk = { code: 'jbe', userUrls: [serviceUrl('jbe')] };
+  const updated = { ...jeonbuk, received: { rows: [row('new-in-jeonbuk')] } };
+  const { observations: [first, resumed, stable], actions } = await observe([
+    jeonbuk, { ...updated, movedMonitorUrl: serviceUrl('gbe') }, updated,
+  ]);
+  assert.match(first.result.Scope, /^[0-9a-f]{64}$/);
+  assert.equal(resumed.result.Scope, first.result.Scope);
+  assert.deepEqual(resumed.alerts, ['EducationDataRequest']);
+  assert.deepEqual(stable.alerts, []);
+  assert.deepEqual(actions.filter(([kind]) => ['create', 'close'].includes(kind)), [
+    ['create', 'monitor-1', serviceUrl('jbe')], ['create', 'monitor-2', serviceUrl('jbe')], ['close', 'monitor-2'],
+  ]);
+});
+
+test('a login redirect keeps one helper until the selected office returns', async () => {
+  const jeonbuk = { code: 'jbe', userUrls: [serviceUrl('jbe')] };
+  const { observations: [first, login, waiting, unknown, resumed], actions } = await observe([
+    jeonbuk, { ...jeonbuk, movedMonitorUrl: 'https://jbe.edmgr.kr/login' }, jeonbuk,
+    { ...jeonbuk, movedMonitorUrl: 'https://unknown.edmgr.kr/taskPotlMain' },
+    { ...jeonbuk, movedMonitorUrl: serviceUrl('jbe'), received: { rows: [row('after-login')] } },
+  ]);
+  for (const paused of [login, waiting, unknown]) assert.equal(paused.result.Scope, null);
+  assert.equal(resumed.result.Scope, first.result.Scope);
+  assert.deepEqual(resumed.alerts, ['EducationDataRequest']);
+  assert.deepEqual(actions.filter(([kind]) => ['create', 'close'].includes(kind)), [
+    ['create', 'monitor-1', serviceUrl('jbe')], ['close', 'monitor-1'],
+  ]);
+});
+
 const probe = String.raw`
 using System.Text.Json;
 using BrowserThumbnailPrototype;
@@ -226,39 +317,60 @@ Console.InputEncoding = new System.Text.UTF8Encoding(false);
 Console.OutputEncoding = new System.Text.UTF8Encoding(false);
 var reader = new EducationDataApprovalReader();
 var center = new NotificationCenter(args[1]);
-for (int poll = 0; poll < int.Parse(args[0]); poll++) {
+var polls = JsonSerializer.Deserialize<Poll[]>(args[0])!;
+for (int poll = 0; poll < polls.Length; poll++) {
     Console.WriteLine(JsonSerializer.Serialize(new { poll }));
-    var result = await reader.ReadAsync(9222, EducationOfficeCatalog.Default, CancellationToken.None);
+    var config = polls[poll];
+    DevToolsDiscovery.UserUrls = config.UserUrls;
+    if (config.MovedMonitorUrl != null) DevToolsDiscovery.Monitors[DevToolsDiscovery.Monitors.Keys.Single()] = config.MovedMonitorUrl;
+    var result = await reader.ReadAsync(9222, EducationOfficeCatalog.GetByCode(config.Code), CancellationToken.None);
     var added = result.Scope is null ? Array.Empty<PortalNotification>()
-        : center.ObserveEducationDataApprovals(result.Scope, result.Requests, result.Results);
+        : center.ObserveEducationDataApprovals(result.Scope, result.Requests, result.Results, officeCode: config.Code);
     Console.WriteLine(JsonSerializer.Serialize(new { result, alerts = added.Select(entry => entry.Kind.ToString()),
         counts = added.Select(entry => entry.ItemCount) }));
 }
+await reader.CloseAsync();
+internal sealed record Poll(string Code, string[] UserUrls, string? MovedMonitorUrl);
 namespace BrowserThumbnailPrototype {
     internal static class AppLogger { public static void Info(string area, string message) => Console.Error.WriteLine(message); }
     internal sealed record DevToolsTarget(string Id, string Type, string Title, string Url);
     internal static class EducationDataMonitorTabs {
-        internal static bool Contains(int port, string id) => id == "monitor";
-        internal static void Add(int port, string id) {}
-        internal static void Remove(int port, string id) {}
+        private static readonly HashSet<(int,string)> ids = [];
+        internal static bool Contains(int port, string id) => ids.Contains((port,id));
+        internal static void Add(int port, string id) => ids.Add((port,id));
+        internal static void Remove(int port, string id) => ids.Remove((port,id));
     }
     internal static class DevToolsDiscovery {
+        internal static string[] UserUrls = [];
+        internal static readonly Dictionary<string,string> Monitors = [];
         internal static Task<List<DevToolsTarget>> GetTargetsAsync(int port, CancellationToken token) =>
-            Task.FromResult<List<DevToolsTarget>>([new("user","page","service","https://jbe.edmgr.kr/taskPotlMain"),
-                new("monitor","page","monitor","https://jbe.edmgr.kr/taskPotlMain")]);
+            Task.FromResult(UserUrls.Select((url,i) => new DevToolsTarget("user-" + i,"page","service",url))
+                .Concat(Monitors.Select(m => new DevToolsTarget(m.Key,"page","monitor",m.Value))).ToList());
     }
-    internal sealed class DevToolsSession : IAsyncDisposable {
-        public static Task<string> CreateTargetAsync(int port, Uri uri, CancellationToken token, bool background) =>
-            background ? Task.FromResult("monitor") : throw new Exception("foreground page opened");
-        public static Task CloseTargetAsync(int port, string id, CancellationToken token) => Task.CompletedTask;
+    internal sealed class DevToolsSession(string id) : IAsyncDisposable {
+        private static int sequence;
+        public static Task<string> CreateTargetAsync(int port, Uri uri, CancellationToken token, bool background) {
+            if (!background) throw new Exception("foreground page opened");
+            var id = "monitor-" + ++sequence;
+            DevToolsDiscovery.Monitors.Add(id,uri.AbsoluteUri);
+            Console.WriteLine(JsonSerializer.Serialize(new { created=id,url=uri.AbsoluteUri }));
+            return Task.FromResult(id);
+        }
+        public static Task CloseTargetAsync(int port, string id, CancellationToken token) {
+            if (!DevToolsDiscovery.Monitors.Remove(id)) throw new Exception("non-observation tab closed");
+            Console.WriteLine(JsonSerializer.Serialize(new { closed=id }));
+            return Task.CompletedTask;
+        }
         public static Task<DevToolsSession> ConnectAsync(int port, string id, CancellationToken token) =>
-            id == "monitor" ? Task.FromResult(new DevToolsSession()) : throw new Exception("working page changed");
+            DevToolsDiscovery.Monitors.ContainsKey(id) ? Task.FromResult(new DevToolsSession(id)) : throw new Exception("working page changed");
         public Task ResumeBackgroundPageAsync(CancellationToken token) => Task.CompletedTask;
-        public Task<string?> EvaluateStringAsync(string script, CancellationToken token) => Task.FromResult<string?>("owned");
-        public Task<JsonElement> EvaluateAsync(string script, bool userGesture = false, CancellationToken cancellationToken = default) {
-            Console.WriteLine(JsonSerializer.Serialize(new { script }));
+        public Task<string?> EvaluateStringAsync(string script, CancellationToken token) => Task.FromResult(Evaluate(script, true).GetString());
+        public Task<JsonElement> EvaluateAsync(string script, bool userGesture = false, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Evaluate(script, false));
+        private JsonElement Evaluate(string script, bool ownership) {
+            Console.WriteLine(JsonSerializer.Serialize(new { script,id,url=DevToolsDiscovery.Monitors[id],ownership }));
             using var reply = JsonDocument.Parse(Console.ReadLine() ?? throw new EndOfStreamException());
-            return Task.FromResult(reply.RootElement.Clone());
+            return reply.RootElement.Clone();
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

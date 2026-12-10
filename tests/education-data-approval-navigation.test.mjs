@@ -56,7 +56,7 @@ test('both alerts stay in the existing user tab and never launch another tab, ev
   assert.match(await invoke(assembly, 'targets'), /target checks passed/);
 });
 
-function navigationPage({ stage, hiddenStage = false, modal, monitor, duplicate, signedIn = true, user = 'same-user', office = 'school', tabVisible = true, tabFocused = false } = {}) {
+function navigationPage({ stage, hiddenStage = false, modal, monitor, duplicate, signedIn = true, user = 'same-user', office = 'school', region = 'jbe', tabVisible = true, tabFocused = false } = {}) {
   const clicks = [];
   const element = (label, action) => ({
     innerText: label,
@@ -91,7 +91,7 @@ function navigationPage({ stage, hiddenStage = false, modal, monitor, duplicate,
   }) };
   const apps = [root, ...(stage ? [app(stage, hiddenStage)] : [])];
   const context = vm.createContext({
-    location: new URL('https://jbe.edmgr.kr/taskPotlMain'),
+    location: new URL('https://' + region + '.edmgr.kr/taskPotlMain'),
     cpr: { core: { Platform: { INSTANCE: { getAllRunningAppInstances: () => apps } } } },
     crypto: webcrypto, TextEncoder,
     document: {
@@ -109,7 +109,7 @@ function navigationPage({ stage, hiddenStage = false, modal, monitor, duplicate,
   if (monitor) context[Symbol.for('OneClickPortal.EducationDataApprovalMonitor')] = { adopted: false };
   return { clicks, context, mount(name) { apps.splice(1, apps.length, app(name)); },
     addCached(name, hidden = true) { apps.push(app(name, hidden)); },
-    evaluate: script => vm.runInContext(scripts[script], context) };
+    evaluate: (script, selectedRegion = region) => vm.runInContext(scripts[selectedRegion][script], context) };
 }
 
 test('received requests open 처리 and outgoing result changes open 요청, including on zero counts', () => {
@@ -126,6 +126,24 @@ test('received requests open 처리 and outgoing result changes open 요청, inc
     assert.equal(page.evaluate(open), 'selected');
     assert.deepEqual(page.clicks, [destination]);
   }
+});
+
+test('Gyeongbuk alerts navigate inside its service while a tab from another region receives no click', async () => {
+  const gyeongbuk = navigationPage({ region: 'gbe' });
+  const jeonbuk = navigationPage();
+  const local = await gyeongbuk.evaluate('inspectTab');
+  assert.ok(local.scope && local.scope !== (await jeonbuk.evaluate('inspectTab')).scope);
+  for (const [page, wrongRegion] of [[gyeongbuk, 'jbe'], [jeonbuk, 'gbe']]) {
+    assert.equal((await page.evaluate('inspectTab', wrongRegion)).scope, '');
+    for (const action of ['openIncoming', 'openOutgoing']) assert.equal(page.evaluate(action, wrongRegion), 'login');
+    assert.deepEqual(page.clicks, []);
+  }
+  for (const [action, view, inspect] of [['openIncoming', 'm02', 'incoming'], ['openOutgoing', 'm01', 'outgoing']]) {
+    assert.equal(gyeongbuk.evaluate(action), 'opened');
+    gyeongbuk.mount(view);
+    assert.equal(gyeongbuk.evaluate(inspect), 'selected');
+  }
+  assert.deepEqual(gyeongbuk.clicks, ['internal-process', 'internal-request']);
 });
 
 test('a cached hidden list cannot confirm arrival and a visible destination remains valid beside a hidden list', () => {
@@ -173,8 +191,10 @@ test('a monitor, dialog, expired session or duplicate header button stops list n
     assert.deepEqual(page.clicks, []);
   }
   const page = navigationPage();
-  page.context.location = new URL('https://cne.edmgr.kr/taskPotlMain');
-  assert.equal(page.evaluate('openIncoming'), 'login');
+  for (const url of ['https://cne.edmgr.kr/taskPotlMain', 'https://user@jbe.edmgr.kr/taskPotlMain']) {
+    page.context.location = new URL(url);
+    assert.equal(page.evaluate('openIncoming'), 'login');
+  }
   assert.deepEqual(page.clicks, []);
 });
 
@@ -190,13 +210,14 @@ class Probe
     {
         if (args[0] == "scripts")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new {
-                incoming = PortalWorkflowController.EducationDataApprovalNavigationScript(true, false),
-                openIncoming = PortalWorkflowController.EducationDataApprovalNavigationScript(true, true),
-                outgoing = PortalWorkflowController.EducationDataApprovalNavigationScript(false, false),
-                openOutgoing = PortalWorkflowController.EducationDataApprovalNavigationScript(false, true),
-                inspectTab = PortalWorkflowController.EducationDataTabInspectionScript
-            }));
+            var offices = new[] { EducationOfficeCatalog.GetByCode("jbe"), EducationOfficeCatalog.GetByCode("gbe") };
+            Console.WriteLine(JsonSerializer.Serialize(offices.ToDictionary(office => office.Code, office => new {
+                incoming = PortalWorkflowController.EducationDataApprovalNavigationScript(office, true, false),
+                openIncoming = PortalWorkflowController.EducationDataApprovalNavigationScript(office, true, true),
+                outgoing = PortalWorkflowController.EducationDataApprovalNavigationScript(office, false, false),
+                openOutgoing = PortalWorkflowController.EducationDataApprovalNavigationScript(office, false, true),
+                inspectTab = PortalWorkflowController.EducationDataTabInspectionScript(office)
+            })));
         }
         else if (args[0] == "rows") RunRows(args[1]);
         else RunTargets().GetAwaiter().GetResult();
@@ -206,8 +227,9 @@ class Probe
     {
         ApplicationConfiguration.Initialize();
         var center = new NotificationCenter(path);
-        center.ObserveEducationDataApprovals("example", [], [new("sent","대기")]);
-        center.ObserveEducationDataApprovals("example", ["received"], [new("sent","승인")]);
+        center.ObserveEducationDataApprovals("example", [], [new("sent","대기")], officeCode: "gbe");
+        center.ObserveEducationDataApprovals("example", ["received"], [new("sent","승인")], officeCode: "gbe");
+        Fixture.Office = EducationOfficeCatalog.GetByCode("gbe");
         const BindingFlags binding = BindingFlags.Instance | BindingFlags.NonPublic;
         using var form = new NotificationCenterForm(center) { Opacity = 0, ShowInTaskbar = false };
         form.Show();
@@ -225,6 +247,21 @@ class Probe
             int position = center.Entries.Where(e => !e.IsRead).ToList().FindIndex(e => e.Kind == kind);
             Check(position >= 0 && list.Items.Count == center.UnreadCount,
                 $"expected unread row missing ({kind}, position {position}, items {list.Items.Count}, unread {center.UnreadCount})");
+            var entry = center.Entries.Single(e => e.Kind == kind);
+            Check(entry.EducationOfficeCode == "gbe", "Gyeongbuk observation lost its region");
+            foreach (var (connected, selected) in new[] { ("jbe", "jbe"), ("gbe", "jbe"), ("unknown", "gbe") }) {
+                route.Connected = connected;
+                AppPreferences.Selected = selected;
+                route.LastNotice = null;
+                Click(position);
+                Application.DoEvents();
+                Check(route.LastNotice?.Contains("경북") == true && !center.Entries.Single(e => e.Kind == kind).IsRead,
+                    "mismatched region must leave the row unread with a Gyeongbuk connection notice");
+            }
+            route.Connected = AppPreferences.Selected = "gbe";
+            route.LastNotice = null;
+            Check(!route.Open(entry with { EducationOfficeCode = "unknown" }).GetAwaiter().GetResult()
+                && route.LastNotice?.Contains("교육청") == true, "unknown source must not route to the connected office");
             var pending = new TaskCompletionSource<bool>();
             var routed = new List<PortalTaskKind>();
             var task = kind == NotificationKind.EducationDataRequest ? PortalTaskKind.EducationDataIncoming : PortalTaskKind.EducationDataOutgoing;
@@ -242,9 +279,9 @@ class Probe
             Click(position);
             Application.DoEvents();
             Check(!center.Entries.Single(e => e.Kind == kind).IsRead, "cancellation cleared alert");
-            var controller = new PortalWorkflowController("jbe");
-            var portal = new DevToolsTarget("portal", "page", "업무포털", "https://jbe.eduptl.kr/main");
-            var monitor = new DevToolsTarget("foreign-monitor", "page", "교데통", "https://jbe.edmgr.kr/taskPotlMain");
+            var controller = new PortalWorkflowController("gbe");
+            var portal = new DevToolsTarget("portal", "page", "업무포털", Fixture.Office.PortalUri.AbsoluteUri);
+            var monitor = new DevToolsTarget("foreign-monitor", "page", "교데통", Fixture.Office.EducationDataOrigin + "/taskPotlMain");
             Fixture.Tabs = [portal, monitor];
             Fixture.Actions.Clear();
             string? notice = null;
@@ -347,21 +384,39 @@ class Probe
                     "missing native foreground confirmation must prevent a successful navigation");
             }
             Fixture.FailConfirmationAt = 0;
+            Fixture.Office = EducationOfficeCatalog.GetByCode("gbe");
+            controller = new PortalWorkflowController("gbe");
+            Fixture.Tabs = [portal, service, service with { Id = "unknown", Url = "https://unlisted.edmgr.kr/" },
+                portal with { Id = "gbe-portal", Url = Fixture.Office.PortalUri.AbsoluteUri }];
+            Fixture.Actions.Clear();
+            bool missing = false;
+            try { await controller.OpenEducationDataApprovalAsync(true, deadline.Token); }
+            catch (InvalidOperationException error) { missing = error.Message.Contains("경북"); }
+            Check(missing && Fixture.Actions.Count == 0, "foreign service, portal or alias must not open for Gyeongbuk");
+            Fixture.Tabs.Add(service with { Id = "gbe-user", Url = Fixture.Office.EducationDataOrigin + "/taskPotlMain" });
+            await CheckChoice("gbe-user", true, "open Gyeongbuk's incoming list in the existing local tab");
+            await CheckChoice("gbe-user", false, "open Gyeongbuk's outgoing list in the same tab");
             Console.WriteLine("target checks passed");
         } finally { EducationDataMonitorTabs.Remove(1, local.Id); }
     }
 }
 
 internal enum PortalTaskKind { EducationDataIncoming, EducationDataOutgoing }
-internal static class AppPreferences { public static string GetEducationOfficeCode() => "jbe"; }
+internal static class AppPreferences {
+    public static string Selected = "gbe";
+    public static string GetEducationOfficeCode() => Selected;
+}
 internal sealed class RowRouting
 {
     public Func<PortalTaskKind,Task<bool>> Run = _ => throw new Exception("no route configured");
-    public Task<bool> Open(NotificationKind kind) => OpenEducationDataNotificationAsync(kind);
+    public string? LastNotice;
+    public string Connected = "gbe";
+    private string _connectedEducationOfficeCode => Connected;
+    public Task<bool> Open(PortalNotification entry) => OpenEducationDataNotificationAsync(entry);
     private Task<bool> RunWorkflowAsync(PortalTaskKind task) => Run(task);
     private bool _workflowRunning => false;
     private bool IsBrowserConnected() => true;
-    private void ShowSessionNotice(string title, string message) => throw new Exception(message);
+    private void ShowSessionNotice(string title, string message) => LastNotice = message;
     /* PRODUCTION_ROW_ROUTING */
 }
 
@@ -378,6 +433,7 @@ internal sealed partial class PortalWorkflowController(string office)
     /* PRODUCTION_PRESENTATION */
 }
 internal static class Fixture {
+    public static EducationOffice Office = EducationOfficeCatalog.GetByCode("jbe");
     public static List<DevToolsTarget> Tabs = [];
     public static List<string> Actions = [];
     public static bool ExpectedIncoming;
@@ -410,9 +466,9 @@ internal sealed class DevToolsSession(string id): IAsyncDisposable {
         return Task.CompletedTask;
     }
     public Task<JsonElement> EvaluateAsync(string expression,bool userGesture=false,CancellationToken cancellationToken=default) {
-        if (!userGesture && expression == PortalWorkflowController.EducationDataTabInspectionScript)
+        if (!userGesture && expression == PortalWorkflowController.EducationDataTabInspectionScript(Fixture.Office))
             return Task.FromResult(JsonSerializer.SerializeToElement(Fixture.Inspection[id]));
-        Probe.Check(expression == PortalWorkflowController.EducationDataApprovalNavigationScript(Fixture.ExpectedIncoming, userGesture), "wrong service navigation");
+        Probe.Check(expression == PortalWorkflowController.EducationDataApprovalNavigationScript(Fixture.Office, Fixture.ExpectedIncoming, userGesture), "wrong service navigation");
         Fixture.Actions.Add((userGesture ? "open " : "inspect ") + id);
         return Task.FromResult(JsonSerializer.SerializeToElement(userGesture ? "opened" : "selected"));
     }
@@ -422,7 +478,7 @@ internal sealed class DevToolsSession(string id): IAsyncDisposable {
     }
     public Task<bool> EvaluateBooleanAsync(string expression,bool userGesture=false,CancellationToken cancellationToken=default) {
         if (id == "portal") {
-            Probe.Check(userGesture && expression == PortalWorkflowController.EducationDataPortalMenuScript(true, "button"), "wrong portal action");
+            Probe.Check(userGesture && expression == PortalWorkflowController.EducationDataPortalMenuScript(Fixture.Office, true, "button"), "wrong portal action");
             Fixture.Actions.Add("launch portal");
             Fixture.Tabs.Add(new("unexpected-new-tab", "page", "교데통", "https://jbe.edmgr.kr/taskPotlMain"));
             return Task.FromResult(true);

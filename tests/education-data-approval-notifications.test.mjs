@@ -16,7 +16,7 @@ test('education data notifications detect changes independently and persist gene
     const directory = await mkdtemp(join(tmpdir(), 'oneclick-education-data-notifications-'));
     try {
       const project = join(directory, 'Probe.csproj');
-      const sources = ['NotificationCenter.cs', 'NotificationCenterForm.cs'];
+      const sources = ['NotificationCenter.cs', 'NotificationCenterForm.cs', 'EducationOffice.cs'];
       await writeFile(project, `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
         <OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms>
         <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup>
@@ -66,7 +66,7 @@ internal static class Program
         int notifications = 0;
         center.Changed += (_, _) => notifications++;
         IReadOnlyList<PortalNotification> Observe(IReadOnlyList<string>? req, IReadOnlyList<EducationDataApprovalResult>? res) =>
-            center.ObserveEducationDataApprovals(scope, req, res);
+            center.ObserveEducationDataApprovals(scope, req, res, officeCode: "jbe");
 
         Check(Observe(null, null).Count == 0 && Observe([a], null).Count == 0, "initial request baseline");
         Check(Observe(null, [pending]).Count == 0 && notifications == 0, "independent initial result baseline");
@@ -88,13 +88,17 @@ internal static class Program
             "two decisions between observations");
         Check(Observe(["another-request"], [rejected, approved]).Single().Kind == NotificationKind.EducationDataRequest,
             "an ambiguous result screen cannot hide a valid new request");
-        Check(center.ObserveEducationDataApprovals("other-account", ["another-request"], [rejected]).Count == 0,
+        Check(center.ObserveEducationDataApprovals("other-account", ["another-request"], [rejected], officeCode: "jbe").Count == 0,
             "account baseline isolation");
-        Check(center.ObserveEducationDataApprovals(" ", ["bad"], [pending]).Count == 0, "invalid scope");
+        Check(center.ObserveEducationDataApprovals(" ", ["bad"], [pending], officeCode: "jbe").Count == 0, "invalid scope");
+        Check(center.ObserveEducationDataApprovals(scope, [a], [pending], officeCode: "gbe").Count == 0, "regional baseline");
+        var gyeongbuk = center.ObserveEducationDataApprovals(scope, [a, b], [approved], officeCode: "gbe");
+        Check(gyeongbuk.Count == 2 && gyeongbuk.All(e => e.EducationOfficeCode == "gbe"), "independent regional changes");
 
         using var form = new NotificationCenterForm(center);
         var list = (ListBox)typeof(NotificationCenterForm).GetField("_list", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
         Check(list.Items.Cast<object>().Any(x => x.ToString()!.Contains("교데통 내부승인 새 요청")), "request label");
+        Check(list.Items.Cast<object>().Any(x => x.ToString()!.Contains("경북 교데통 내부승인 새 요청")), "regional label");
         Check(list.Items.Cast<object>().Any(x => x.ToString()!.Contains("교데통 내부승인 처리 결과 변경")), "result label");
         int unread = center.UnreadCount;
         typeof(NotificationCenterForm).GetMethod("OpenEntry", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, [0]);
@@ -103,9 +107,15 @@ internal static class Program
         var disk = File.ReadAllText(path);
         Check(!disk.Contains("PRIVATE") && !disk.Contains("RAW-") && !disk.Contains("new-but-partial"), "raw source on disk");
         var restored = new NotificationCenter(path);
+        Check(restored.Entries.Count(e => e.EducationOfficeCode == "gbe") == 2, "regional history after restart");
+        var legacyPath = path + ".legacy";
+        File.WriteAllText(legacyPath, JsonSerializer.Serialize(new {
+            Version = 1, Entries = new[] { new { Id = oldId, Kind = 6, CreatedAt = DateTimeOffset.Now, IsRead = false, ItemCount = 1 } }
+        }));
+        Check(new NotificationCenter(legacyPath).Entries.Single().EducationOfficeCode == "jbe", "pre-regional history belongs to Jeonbuk");
         Check(restored.UnreadCount == 0 && restored.Entries.Count == center.Entries.Count &&
             restored.Entries.Any(x => x.Id == oldId), "preserve mark read and historical kinds");
-        Check(restored.ObserveEducationDataApprovals(scope, [b], [rejected]).Count == 0, "fresh baseline on restart");
+        Check(restored.ObserveEducationDataApprovals(scope, [b], [rejected], officeCode: "jbe").Count == 0, "fresh baseline on restart");
         center.ObserveCount(NotificationKind.Approval, 1, scope);
         center.ResetEducationDataObservations();
         Check(Observe([a, "new-session"], [rejected]).Count == 0 &&

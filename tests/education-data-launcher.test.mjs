@@ -68,9 +68,9 @@ function control(label, { href, target, hidden, disabled, style, parentLink, fra
   };
 }
 
-function evaluateMenu(document, click = false, expectedHost) {
+function evaluateMenu(document, click = false, expectedHost, code = 'jbe') {
   const operation = !click ? 'inspect' : expectedHost ? 'clickHost' : 'clickButton';
-  return vm.runInNewContext(scripts[operation], { location: new URL(document.baseURI), document, URL });
+  return vm.runInNewContext(scripts[code][operation], { location: new URL(document.baseURI), document, URL });
 }
 
 test('observes the portal menu without clicking and preserves the portal when a plain service link opens', () => {
@@ -101,6 +101,24 @@ test('one menu can have both a link and a matching child, and a portal redirect 
   assert.equal(link.getAttribute('target'), null);
 });
 
+test('each office opens its own service link and leaves other regional or unlisted links alone', () => {
+  for (const code of Object.keys(scripts)) {
+    const officePortal = 'https://' + code + '.eduptl.kr';
+    const host = code + '.edmgr.kr';
+    const own = control(service, { href: 'https://' + host + '/taskPotlMain' });
+    const otherCode = code === 'gbe' ? 'jbe' : 'gbe';
+    const other = control(service, { href: 'https://' + otherCode + '.edmgr.kr/taskPotlMain' });
+    const unlisted = control(service, { href: 'https://unknown.edmgr.kr/taskPotlMain' });
+    const doc = menuFixture([other, own, unlisted], [], officePortal);
+    assert.equal(evaluateMenu(doc, false, undefined, code), host);
+    assert.equal(evaluateMenu(doc, true, host, code), true);
+    assert.deepEqual(own.clicks, ['_blank']);
+    assert.deepEqual(other.clicks, []);
+    assert.deepEqual(unlisted.clicks, []);
+    assert.equal(Boolean(evaluateMenu(doc, true, host, otherCode)), false);
+  }
+});
+
 test('opens an unambiguous service button in a visible same-origin portal frame', () => {
   const button = control('교데통');
   const other = control(service);
@@ -122,7 +140,7 @@ test('missing, hidden, disabled, duplicate or misleading portal controls are lef
     [control(service, { style: { visibility: 'hidden' } })],
     [control(service), control('교데통')],
     ...['https://other.invalid', 'https://cne.edmgr.kr', 'https://jbe.edmgr.kr.example.test', 'https://user@jbe.edmgr.kr',
-      'http://jbe.edmgr.kr', 'https://jbe.edmgr.kr:9443'].map(href => [control(service, { href })]),
+      'http://jbe.edmgr.kr', 'https://jbe.edmgr.kr:9443', 'blob:https://jbe.edmgr.kr/example'].map(href => [control(service, { href })]),
   ];
   for (const group of groups) {
     const doc = menuFixture(group);
@@ -130,7 +148,8 @@ test('missing, hidden, disabled, duplicate or misleading portal controls are lef
     assert.ok(group.every(node => node.clicks.length === 0));
   }
   const button = control('교데통');
-  assert.equal(Boolean(evaluateMenu(menuFixture([button], [], 'https://other.invalid'), true)), false);
+  for (const origin of ['https://other.invalid', 'https://user@jbe.eduptl.kr'])
+    assert.equal(Boolean(evaluateMenu(menuFixture([button], [], origin), true)), false);
   assert.equal(button.clicks.length, 0);
 });
 
@@ -147,7 +166,7 @@ test('the settings and initial browser connection honor opt-in and retain a usab
   const save = main.indexOf('AppPreferences.SetEducationDataNotificationsEnabled(', settingsStart);
   assert.ok(settingsStart >= 0 && cancel > settingsStart && save > cancel);
   const nice = main.indexOf('await CheckNiceApprovalsOnConnectAsync(');
-  const gate = main.indexOf('if (educationOffice.SupportsEducationDataNotifications && AppPreferences.AreEducationDataNotificationsEnabled())', nice);
+  const gate = main.indexOf('if (educationOffice.SupportsEducationDataNotifications && AppPreferences.AreEducationDataNotificationsEnabled(educationOffice.Code))', nice);
   const prepare = main.indexOf('!await controller.TryPrepareEducationDataAsync(', gate);
   const connected = main.indexOf('SetConnectionStatus($"{selected.DisplayName} 연결됨")', prepare);
   assert.ok(nice >= 0 && gate > nice && prepare > gate && connected > prepare);
@@ -159,11 +178,11 @@ const probe = String.raw`
 using BrowserThumbnailPrototype;
 
 if (args.Length == 1 && args[0] == "scripts") {
-    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {
-        inspect = PortalWorkflowController.EducationDataPortalMenuScript(false),
-        clickButton = PortalWorkflowController.EducationDataPortalMenuScript(true, "button"),
-        clickHost = PortalWorkflowController.EducationDataPortalMenuScript(true, "jbe.edmgr.kr")
-    }));
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(EducationOfficeCatalog.All.ToDictionary(office => office.Code, office => new {
+        inspect = PortalWorkflowController.EducationDataPortalMenuScript(office, false),
+        clickButton = PortalWorkflowController.EducationDataPortalMenuScript(office, true, "button"),
+        clickHost = PortalWorkflowController.EducationDataPortalMenuScript(office, true, new Uri(office.EducationDataOrigin).Host)
+    })));
     return;
 }
 var portal = new DevToolsTarget("portal", "page", "업무포털", "https://jbe.eduptl.kr/main");
@@ -173,16 +192,27 @@ void Check(bool condition, string name) { if (!condition) throw new Exception(na
 async Task<bool> Prepare() => await controller.TryPrepareEducationDataAsync(CancellationToken.None);
 
 Fixture.Reset(portal);
-Check(!await new PortalWorkflowController("cne").TryPrepareEducationDataAsync(CancellationToken.None)
-    && Fixture.Reads == 0, "unsupported office");
+Check(!await new PortalWorkflowController("gbe").TryPrepareEducationDataAsync(CancellationToken.None)
+    && Fixture.Connections == 0 && Fixture.Clicks == 0, "a different education office's portal cannot be used");
 Fixture.Reset(portal, data);
 Check(await Prepare() && Fixture.Connections == 0 && Fixture.Clicks == 0, "already open");
 
 Fixture.Reset(portal, data with { Title = "승인처리" });
 Check(await Prepare() && Fixture.Connections == 0, "reuse known service host during login and navigation");
 Fixture.Reset(portal, data with { Title = "승인처리", Url = "https://office-test.edmgr.kr/work" });
-Fixture.Menu = "office-test.edmgr.kr";
-Check(await Prepare() && Fixture.Connections == 1 && Fixture.Clicks == 0, "existing tab identified by menu href");
+Fixture.OnClick = () => Fixture.Targets.Add(data);
+Check(await Prepare() && Fixture.Connections == 1 && Fixture.Clicks == 1, "unlisted service tab does not replace the correct regional tab");
+
+foreach (var office in EducationOfficeCatalog.All) {
+    var matching = data with { Url = office.EducationDataOrigin + "/taskPotlMain" };
+    var other = office.Code == "jbe" ? "gbe" : "jbe";
+    var regional = new PortalWorkflowController(office.Code);
+    Fixture.Reset(portal with { Url = office.PortalUri.AbsoluteUri }, data with { Id = "other", Url = $"https://{other}.edmgr.kr/taskPotlMain" });
+    Fixture.OnClick = () => Fixture.Targets.Add(matching);
+    Check(await regional.TryPrepareEducationDataAsync(CancellationToken.None)
+        && await regional.TryPrepareEducationDataAsync(CancellationToken.None) && Fixture.Clicks == 1,
+        $"prepare and reuse the tab for {office.Code}");
+}
 
 Fixture.Reset(portal, data with { Url = "https://cne.edmgr.kr/" },
     data with { Url = "https://jbe.edmgr.kr.example.test/" }, data with { Type = "iframe" });

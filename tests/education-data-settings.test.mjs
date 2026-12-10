@@ -26,7 +26,7 @@ test('the settings event is wired before showing the dialog and only OK persists
   assert.ok(subscribe >= 0 && prepare > subscribe && saveGuard > prepare && write > saveGuard);
 });
 
-test('a direct WinForms check opens immediately only on a live Jeonbuk connection',
+test('regional WinForms preferences stay independent and only the connected office opens immediately',
   { skip: process.platform !== 'win32', timeout: 90_000 }, async () => {
     const folder = await mkdtemp(join(tmpdir(), 'oneclick-education-data-settings-'));
     try {
@@ -69,6 +69,7 @@ static class Program
 class MainForm : Form
 {
     int? _devToolsPort = 1234;
+    string? _connectedEducationOfficeCode = "jbe";
     long _connectionGeneration;
     bool _isClosing;
     bool _workflowRunning;
@@ -86,7 +87,7 @@ class MainForm : Form
     void UpdateAutoRefreshTimer() {}
     void CloseApprovalMenu() {}
     void RefreshApprovalActionPresentation() {}
-    void DisconnectBrowser() { _devToolsPort = null; _connectionGeneration++; }
+    void DisconnectBrowser() { _devToolsPort = null; _connectedEducationOfficeCode = null; _connectionGeneration++; }
     Action<SettingsForm> drive = _ => throw new Exception("unexpected settings dialog");
     DialogResult DriveDialog(SettingsForm dialog)
     {
@@ -129,7 +130,7 @@ class MainForm : Form
         using var fresh = new SettingsForm(false, false, false, false, "jbe", 100, PortalDisplayMode.TopDock);
         Check(!fresh.EducationDataNotificationsEnabled, "default must be off");
         using var form = new SettingsForm(false, false, false, false, "jbe", 100,
-            PortalDisplayMode.TopDock, educationDataNotificationsEnabled: true);
+            PortalDisplayMode.TopDock, readEducationDataPreference: code => code == "jbe");
         var office = Field<ComboBox>(form, "_educationOfficeComboBox");
         var check = Field<CheckBox>(form, "_educationDataNotificationsCheckBox");
         int requests = 0;
@@ -139,8 +140,12 @@ class MainForm : Form
             lastRequest = OpenEducationDataFromSettingsAsync(form);
         };
         Check(check.Checked && requests == 0, "restored check");
-        office.SelectedItem = EducationOfficeCatalog.GetByCode("sen");
-        Check(!check.Enabled && !check.Checked, "unavailable outside Jeonbuk");
+        foreach (var region in EducationOfficeCatalog.All)
+        {
+            office.SelectedItem = region;
+            Check(check.Enabled && check.Checked == (region.Code == "jbe"), region.Code + " restored wrong opt-in");
+            Check(check.Text.Contains(region.Name), region.Code + " displayed another office label");
+        }
         office.SelectedItem = EducationOfficeCatalog.GetByCode("jbe");
         Check(check.Enabled && check.Checked && requests == 0, "restoration opened a tab");
         Click(check);
@@ -156,12 +161,12 @@ class MainForm : Form
         Finish(lastRequest);
         Check(PortalWorkflowController.Calls == 1, "opening without a connected port");
         _devToolsPort = 1234;
-        AppPreferences.Office = "sen";
+        _connectedEducationOfficeCode = "sen";
         Click(check);
         Click(check);
         Finish(lastRequest);
         Check(PortalWorkflowController.Calls == 1, "new dialog choice cannot act on another office connection");
-        AppPreferences.Office = "jbe";
+        _connectedEducationOfficeCode = "jbe";
 
         _portalOperationGate.Wait();
         Click(check);
@@ -215,6 +220,56 @@ class MainForm : Form
         _workflowRunning = false;
         FinishDialogOpen();
         Check(PortalWorkflowController.Calls == 4, "cancel from a second dialog discarded a saved open request");
+
+        drive = dialog => {
+            var selected = Field<ComboBox>(dialog, "_educationOfficeComboBox");
+            var toggle = Field<CheckBox>(dialog, "_educationDataNotificationsCheckBox");
+            selected.SelectedItem = EducationOfficeCatalog.GetByCode("gbe");
+            Check(!toggle.Checked, "Jeonbuk opt-in transferred to Gyeongbuk");
+            Click(toggle);
+            Check(PortalWorkflowController.Calls == 4, "Gyeongbuk opened in connected Jeonbuk");
+            selected.SelectedItem = EducationOfficeCatalog.GetByCode("jbe");
+            Check(toggle.Checked, "lost saved Jeonbuk opt-in");
+            Click(toggle);
+            selected.SelectedItem = EducationOfficeCatalog.GetByCode("gbe");
+            Check(toggle.Checked && PortalWorkflowController.Calls == 4, "pending Gyeongbuk choice lost or opened on switch");
+            dialog.DialogResult = DialogResult.Cancel;
+        };
+        OpenSettings();
+        Check(AppPreferences.Office == "jbe" && AppPreferences.Enabled && !AppPreferences.AreEducationDataNotificationsEnabled("gbe"),
+            "cancel persisted pending changes");
+
+        drive = dialog => {
+            var selected = Field<ComboBox>(dialog, "_educationOfficeComboBox");
+            var toggle = Field<CheckBox>(dialog, "_educationDataNotificationsCheckBox");
+            Click(toggle);
+            selected.SelectedItem = EducationOfficeCatalog.GetByCode("gbe");
+            Click(toggle);
+            dialog.DialogResult = DialogResult.OK;
+        };
+        OpenSettings();
+        Check(!AppPreferences.Enabled && AppPreferences.Office == "gbe" && AppPreferences.AreEducationDataNotificationsEnabled("gbe")
+            && _devToolsPort is null && PortalWorkflowController.Calls == 4, "save did not persist regional choices independently");
+
+        _connectedEducationOfficeCode = "gbe";
+        _devToolsPort = 1234;
+        drive = dialog => {
+            var toggle = Field<CheckBox>(dialog, "_educationDataNotificationsCheckBox");
+            Check(toggle.Checked, "saved Gyeongbuk opt-in not restored");
+            Click(toggle);
+            Click(toggle);
+            Check(PortalWorkflowController.Calls == 5 && PortalWorkflowController.LastOffice == "gbe", "Gyeongbuk did not open immediately");
+            Click(toggle);
+            _portalOperationGate.Wait();
+            Click(toggle);
+            Field<ComboBox>(dialog, "_educationOfficeComboBox").SelectedItem = EducationOfficeCatalog.GetByCode("jbe");
+            Click(toggle);
+            _portalOperationGate.Release();
+            FinishDialogOpen();
+            Check(PortalWorkflowController.Calls == 5, "queued open used the previous region after a switch");
+            dialog.DialogResult = DialogResult.Cancel;
+        };
+        OpenSettings();
     }
 }
 
@@ -230,13 +285,14 @@ static class UsageTelemetry {
 }
 static class AppPreferences {
     public static string Office = "jbe";
-    public static bool Enabled;
+    static readonly Dictionary<string, bool> Regional = new();
+    public static bool Enabled => AreEducationDataNotificationsEnabled("jbe");
     public static string GetEducationOfficeCode() => Office;
     public static void SetEducationOfficeCode(string code) => Office = code;
-    public static bool AreEducationDataNotificationsEnabled() => Enabled;
+    public static bool AreEducationDataNotificationsEnabled(string officeCode) => Regional.GetValueOrDefault(officeCode);
     public static bool IsNiceApprovalMenuEnabled() => false;
     public static void SetNiceApprovalMenuEnabled(bool value) {}
-    public static void SetEducationDataNotificationsEnabled(bool enabled) => Enabled = enabled;
+    public static void SetEducationDataNotificationsEnabled(string officeCode, bool enabled) => Regional[officeCode] = enabled;
     public static bool IsWindowsStartupEnabled() => false;
     public static bool IsPortalAutoRefreshEnabled() => false;
     public static bool IsUsageTelemetryEnabled() => false;
@@ -264,11 +320,13 @@ static class AppLogger {
 }
 class PortalWorkflowController(int port, EducationOffice office, Action<string> report) {
     public static int Calls;
+    public static string? LastOffice;
     public static TaskCompletionSource<bool>? Pending;
     public Task<bool> TryPrepareEducationDataAsync(CancellationToken token) {
-        if (port != 1234 || office.Code != "jbe") throw new Exception("unexpected browser");
+        if (port != 1234 || office.Code != AppPreferences.Office) throw new Exception("unexpected browser");
         token.ThrowIfCancellationRequested();
         Calls++;
+        LastOffice = office.Code;
         return Pending?.Task.WaitAsync(token) ?? Task.FromResult(true);
     }
 }

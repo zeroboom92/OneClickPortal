@@ -13,7 +13,9 @@ internal sealed record EducationOffice(
 
     public string EvpnDomain => $"evpn.{Code}.go.kr";
 
-    public bool SupportsEducationDataNotifications => string.Equals(Code, "jbe", StringComparison.OrdinalIgnoreCase);
+    public string EducationDataOrigin => $"https://{Code}.edmgr.kr";
+
+    public bool SupportsEducationDataNotifications => EducationOfficeCatalog.FindByCode(Code) is not null;
 
     public Uri PortalUri => new($"https://{PortalDomain}/");
 
@@ -49,10 +51,11 @@ internal static class EducationOfficeCatalog
 
     public static EducationOffice Default => GetByCode("jbe");
 
+    public static EducationOffice? FindByCode(string? code) =>
+        Offices.FirstOrDefault(office => string.Equals(office.Code, code, StringComparison.OrdinalIgnoreCase));
+
     public static EducationOffice GetByCode(string? code)
     {
-        return Offices.FirstOrDefault(
-                office => string.Equals(office.Code, code, StringComparison.OrdinalIgnoreCase))
-            ?? Offices.First(office => office.Code == "jbe");
+        return FindByCode(code) ?? Offices.First(office => office.Code == "jbe");
     }
 }

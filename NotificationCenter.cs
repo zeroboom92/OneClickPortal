@@ -33,6 +33,7 @@ internal sealed record PortalNotification(
     [property: JsonIgnore] string? SourceKey = null)
 {
     public int ItemCount { get; init; } = 1;
+    public string? EducationOfficeCode { get; init; }
 }
 
 /// <summary>
@@ -54,7 +55,7 @@ internal sealed class NotificationCenter
     private readonly List<PortalNotification> entries = [];
     private readonly Dictionary<ObservationKey, int> countBaselines = [];
     private readonly Dictionary<ObservationKey, ItemObservation> itemBaselines = [];
-    private readonly Dictionary<string, EducationDataObservation> educationDataBaselines = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Office, string Scope), EducationDataObservation> educationDataBaselines = new();
     // Keep these independently of the 300 visible entries and all in-memory baselines.
     // Raw report IDs and the stable office/account/class scope never leave the caller.
     private readonly HashSet<string> notifiedFieldTripReports = new(StringComparer.Ordinal);
@@ -318,7 +319,7 @@ internal sealed class NotificationCenter
     // null leaves that view untouched; an empty list establishes a valid empty baseline.
     public IReadOnlyList<PortalNotification> ObserveEducationDataApprovals(string scope,
         IReadOnlyList<string>? requestIds, IReadOnlyList<EducationDataApprovalResult>? results,
-        DateTimeOffset? now = null)
+        string officeCode, DateTimeOffset? now = null)
     {
         if (!IsValid(NotificationKind.EducationDataRequest, scope)) return Array.Empty<PortalNotification>();
         var requests = requestIds is not null && requestIds.All(IsEducationDataId)
@@ -331,8 +332,9 @@ internal sealed class NotificationCenter
         bool persistenceChanged;
         lock (syncRoot)
         {
-            if (!educationDataBaselines.TryGetValue(scope, out var observation))
-                educationDataBaselines[scope] = observation = new EducationDataObservation();
+            var key = (officeCode, scope);
+            if (!educationDataBaselines.TryGetValue(key, out var observation))
+                educationDataBaselines[key] = observation = new EducationDataObservation();
             var timestamp = now ?? DateTimeOffset.Now;
             if (requests is not null)
             {
@@ -340,7 +342,7 @@ internal sealed class NotificationCenter
                 else
                 {
                     var arrivals = requests.Count(observation.SeenRequests.Add);
-                    if (arrivals > 0) added.Add(Create(NotificationKind.EducationDataRequest, arrivals, timestamp));
+                    if (arrivals > 0) added.Add(Create(NotificationKind.EducationDataRequest, arrivals, timestamp, educationOfficeCode: officeCode));
                 }
             }
             if (statuses is not null)
@@ -356,7 +358,7 @@ internal sealed class NotificationCenter
                             changed++;
                         observation.LastStatuses[id] = status;
                     }
-                    if (changed > 0) added.Add(Create(NotificationKind.EducationDataResult, changed, timestamp));
+                    if (changed > 0) added.Add(Create(NotificationKind.EducationDataResult, changed, timestamp, educationOfficeCode: officeCode));
                 }
             }
             var previousError = hasPersistenceError;
@@ -458,7 +460,7 @@ internal sealed class NotificationCenter
 
     private static PortalNotification Create(
         NotificationKind kind, int count, DateTimeOffset now, string? sourceKey = null,
-        string? id = null, bool isRead = false)
+        string? id = null, bool isRead = false, string? educationOfficeCode = null)
     {
         var (title, message) = kind switch
         {
@@ -473,7 +475,12 @@ internal sealed class NotificationCenter
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
         return new PortalNotification(id ?? Guid.NewGuid().ToString("N"), kind, title, message, now, isRead, sourceKey)
-            { ItemCount = count };
+        {
+            ItemCount = count,
+            // Before regional support only Jeonbuk could create education-data entries.
+            EducationOfficeCode = kind is NotificationKind.EducationDataRequest or NotificationKind.EducationDataResult
+                ? educationOfficeCode ?? "jbe" : null,
+        };
     }
 
     private void AddAndSave(IReadOnlyList<PortalNotification> added)
@@ -548,7 +555,7 @@ internal sealed class NotificationCenter
             }
             entries.AddRange(store.Entries.OrderByDescending(entry => entry.CreatedAt)
                 .Select(entry => Create(entry.Kind, entry.ItemCount, entry.CreatedAt,
-                    id: entry.Id, isRead: entry.IsRead)));
+                    id: entry.Id, isRead: entry.IsRead, educationOfficeCode: entry.EducationOfficeCode)));
             notifiedFieldTripReports.UnionWith(reportKeys);
             foreach (var pair in absenceDays) notifiedPendingAbsenceDays.Add(pair.Key, pair.Value);
             pendingAbsenceQueryVersion = store.PendingAbsenceQueryVersion;
@@ -586,7 +593,7 @@ internal sealed class NotificationCenter
             Directory.CreateDirectory(directory);
             temporaryPath = Path.Combine(directory, $".notifications-{Guid.NewGuid():N}.tmp");
             var store = new NotificationStore(1, entries.Select(entry => new StoredNotification(
-                entry.Id, entry.Kind, entry.CreatedAt, entry.IsRead, entry.ItemCount)).ToList(),
+                entry.Id, entry.Kind, entry.CreatedAt, entry.IsRead, entry.ItemCount, entry.EducationOfficeCode)).ToList(),
                 notifiedFieldTripReports.Count == 0 ? null : notifiedFieldTripReports.Order(StringComparer.Ordinal).ToList(),
                 notifiedPendingAbsenceDays.Count == 0 ? null : notifiedPendingAbsenceDays.OrderBy(pair => pair.Key)
                     .Select(pair => new StoredPendingAbsenceDay(pair.Key, pair.Value.Order(StringComparer.Ordinal).ToList())).ToList(),
@@ -632,7 +639,8 @@ internal sealed class NotificationCenter
         int PendingAbsenceQueryVersion = 0);
     private sealed record StoredPendingAbsenceDay(DateOnly Date, List<string> Fingerprints);
     private sealed record StoredNotification(
-        string Id, NotificationKind Kind, DateTimeOffset CreatedAt, bool IsRead, int ItemCount);
+        string Id, NotificationKind Kind, DateTimeOffset CreatedAt, bool IsRead, int ItemCount,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EducationOfficeCode = null);
 
     private sealed class EducationDataObservation
     {

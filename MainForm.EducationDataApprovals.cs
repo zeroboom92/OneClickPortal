@@ -13,9 +13,10 @@ public sealed partial class MainForm
     private void UpdateEducationDataApprovalMonitoring()
     {
         if (_isClosing || IsDisposed || Disposing) return;
+        var office = EducationOfficeCatalog.FindByCode(_connectedEducationOfficeCode);
         if (_studentNotificationPreview || !IsBrowserConnected()
-            || !AppPreferences.AreEducationDataNotificationsEnabled()
-            || !EducationOfficeCatalog.GetByCode(AppPreferences.GetEducationOfficeCode()).SupportsEducationDataNotifications)
+            || office is null || office.Code != AppPreferences.GetEducationOfficeCode()
+            || !AppPreferences.AreEducationDataNotificationsEnabled(office.Code))
         {
             StopEducationDataApprovalMonitoring();
             return;
@@ -60,13 +61,16 @@ public sealed partial class MainForm
             || _devToolsPort is not int port || !IsBrowserConnected()
             || (!force && !_educationDataPolling.IsDue(Environment.TickCount64, edufineActive: false))) return;
 
-        var office = EducationOfficeCatalog.GetByCode(AppPreferences.GetEducationOfficeCode());
-        if (!office.SupportsEducationDataNotifications || !AppPreferences.AreEducationDataNotificationsEnabled()) return;
+        var office = EducationOfficeCatalog.FindByCode(_connectedEducationOfficeCode);
+        if (office is null || office.Code != AppPreferences.GetEducationOfficeCode()
+            || !AppPreferences.AreEducationDataNotificationsEnabled(office.Code)) return;
         var generation = _connectionGeneration;
         using var reading = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         _educationDataRead = reading;
         bool IsCurrent() => !_isClosing && !IsDisposed && !Disposing && generation == _connectionGeneration
-            && ReferenceEquals(reader, _educationDataReader) && port == _devToolsPort && IsBrowserConnected();
+            && ReferenceEquals(reader, _educationDataReader) && port == _devToolsPort && IsBrowserConnected()
+            && office.Code == _connectedEducationOfficeCode && office.Code == AppPreferences.GetEducationOfficeCode()
+            && AppPreferences.AreEducationDataNotificationsEnabled(office.Code);
         try
         {
             _educationDataPolling.RecordAttempt(Environment.TickCount64, fullScan: true);
@@ -78,7 +82,7 @@ public sealed partial class MainForm
             _educationDataStatus = $"교데통 내부승인 · {summary} · {DateTime.Now:HH:mm:ss}";
             if (!string.IsNullOrWhiteSpace(result.Scope))
             {
-                var added = _notificationCenter.ObserveEducationDataApprovals(result.Scope, result.Requests, result.Results);
+                var added = _notificationCenter.ObserveEducationDataApprovals(result.Scope, result.Requests, result.Results, officeCode: office.Code);
                 ShowNewNotificationPopup(added);
             }
         }

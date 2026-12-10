@@ -11,10 +11,10 @@ const source = name => new URL('../' + name, import.meta.url);
 
 test('the standalone approval simulation runs before browser, installation and single-instance setup', async () => {
   const program = await readFile(source('Program.cs'), 'utf8');
-  const preview = program.indexOf('args.Contains("--education-data-approval-preview"');
-  const exit = program.indexOf('return;', preview);
+  const preview = program.indexOf('"--education-data-approval-preview"');
+  const exit = program.indexOf('return;', program.indexOf('Application.Run(simulation);', preview));
   assert.ok(preview >= 0 && exit > preview);
-  assert.match(program.slice(preview, exit), /new EducationDataApprovalPreviewForm\(\);\s*Application.Run\(simulation\);/);
+  assert.match(program.slice(preview, exit), /new EducationDataApprovalPreviewForm\(office\);\s*Application.Run\(simulation\);/);
   for (const setup of ['PreviewInstanceGuard.TryAcquire', 'VelopackApp.Build', 'SingleInstanceCoordinator.TryAcquire'])
     assert.ok(program.indexOf(setup) > exit, setup);
 });
@@ -56,7 +56,7 @@ internal static class DevToolsDiscovery {
     public static int Calls;
     public static Task<DevToolsDiscoveryResult> InspectPortalPortsAsync(EducationOffice office, CancellationToken token) {
         token.ThrowIfCancellationRequested();
-        if (office.Code != "jbe") throw new Exception("unexpected office");
+        if (office.Code != "gbe") throw new Exception("unexpected office");
         Calls++;
         return Task.FromResult(new DevToolsDiscoveryResult(Status == DevToolsProbeStatus.Ready ? 9228 : null, [new(Status)]));
     }
@@ -95,7 +95,7 @@ internal sealed class PortalWorkflowController(int port, EducationOffice office,
     public static List<bool> Opened { get; } = [];
     public Task<WorkflowResult> OpenEducationDataApprovalAsync(bool incoming, CancellationToken token) {
         token.ThrowIfCancellationRequested();
-        if (port != 9228 || office.Code != "jbe") throw new Exception("unexpected navigation target");
+        if (port != 9228 || office.Code != "gbe") throw new Exception("unexpected navigation target");
         Opened.Add(incoming);
         return Task.FromResult(new WorkflowResult(new(34)));
     }
@@ -133,7 +133,8 @@ internal static class Probe {
         string path;
         NotifyIcon tray;
         NotificationCenterForm notificationWindow;
-        using (var form = new EducationDataApprovalPreviewForm { Opacity = 0, ShowInTaskbar = false }) {
+        using (var form = new EducationDataApprovalPreviewForm(EducationOfficeCatalog.GetByCode("gbe")) { Opacity = 0, ShowInTaskbar = false }) {
+            Check(form.Text.StartsWith("경북 교데통"), "regional simulation");
             form.Show();
             var controls = Children(form).ToList();
             var buttons = controls.OfType<Button>().ToDictionary(button => button.Text);
@@ -193,7 +194,7 @@ internal static class Probe {
             notificationWindow.Close();
             tray.OpenFromBalloon();
             notificationWindow = form.OwnedForms.OfType<NotificationCenterForm>().Single();
-            using var other = new EducationDataApprovalPreviewForm();
+            using var other = new EducationDataApprovalPreviewForm(EducationOfficeCatalog.GetByCode("jbe"));
             Check(Field<NotificationCenter>(other, "_center").Entries.Count == 0 && Field<string>(other, "_historyPath") != path, "independent instances");
             Click("처음부터 다시 시험");
             Check(center.Entries.Count == 0 && grid.Rows.Count == 0 && tray.Sent.Count == 3 && !tray.Visible, "silent reset");

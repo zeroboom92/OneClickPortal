@@ -15,7 +15,7 @@ test('saved education data preferences, manual refresh, timer ticks and disconne
   const main = await readFile(join(root, 'MainForm.cs'), 'utf8');
   assert.match(main, /\.Tick \+= [^;]*RefreshEducationDataApprovalsAsync\(/);
   assert.match(main, /RefreshEducationDataApprovalsAsync\(force: true\)/);
-  const save = main.indexOf('AppPreferences.SetEducationDataNotificationsEnabled(dialog.EducationDataNotificationsEnabled)');
+  const save = main.indexOf('AppPreferences.SetEducationDataNotificationsEnabled(officeCode, enabled)');
   const update = main.indexOf('UpdateAutoRefreshTimer()', main.indexOf('private void OpenSettings()'));
   assert.ok(save >= 0 && update > save, 'saving preferences must update monitoring');
   assert.match(main, /private void UpdateAutoRefreshTimer\(\)[\s\S]*?UpdateEducationDataApprovalMonitoring\(\)/);
@@ -71,7 +71,7 @@ namespace BrowserThumbnailPrototype
     {
         public static bool Enabled;
         public static string Office = "jbe";
-        public static bool AreEducationDataNotificationsEnabled() => Enabled;
+        public static bool AreEducationDataNotificationsEnabled(string code) => code == Office && Enabled;
         public static string GetEducationOfficeCode() => Office;
     }
     internal sealed record EducationDataApprovalReadResult(
@@ -107,6 +107,7 @@ namespace BrowserThumbnailPrototype
     {
         readonly NotificationCenter _notificationCenter;
         int? _devToolsPort = 1234;
+        string? _connectedEducationOfficeCode = "jbe";
         IntPtr _sourceWindow = new(1);
         long _connectionGeneration;
         bool _isClosing, _workflowRunning;
@@ -192,6 +193,21 @@ namespace BrowserThumbnailPrototype
             await _educationDataCleanup;
             await RefreshEducationDataApprovalsAsync(force: true);
             Check(EducationDataApprovalReader.Reads == beforeCleanup + 1, "monitor failed to resume after cleanup");
+            var late = EducationDataApprovalReader.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reading = RefreshEducationDataApprovalsAsync(force: true);
+            AppPreferences.Office = "gbe";
+            late.SetResult(new("new-account", ["late-from-jeonbuk"], [], "늦은 전북 응답"));
+            await reading;
+            EducationDataApprovalReader.Pending = null;
+            Check(_notificationCenter.UnreadCount == 2, "a late response from another office was used");
+            UpdateEducationDataApprovalMonitoring();
+            _connectedEducationOfficeCode = "gbe";
+            EducationDataApprovalReader.Next = new("new-account", [], [], "정상");
+            UpdateEducationDataApprovalMonitoring();
+            EducationDataApprovalReader.Next = new("new-account", ["request"], [new("outgoing", "승인")], "정상");
+            await RefreshEducationDataApprovalsAsync(force: true);
+            Check(_notificationCenter.UnreadCount == 4 && _notificationCenter.Entries.Count(e => e.EducationOfficeCode == "gbe") == 2,
+                "connected regional monitor lost the source of an alert");
             Console.WriteLine("PASS: education data monitor");
         }
     }

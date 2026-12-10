@@ -7,51 +7,66 @@ internal sealed record EducationDataApprovalReadResult(
 
 internal sealed class EducationDataApprovalReader
 {
-    private const string JeonbukOrigin = "https://jbe.edmgr.kr";
     private const int MaxRows = 1000;
     private readonly SemaphoreSlim gate = new(1, 1);
-    private (int Port, string Id)? ownedTab;
+    private (int Port, string Origin, string Id)? ownedTab;
     private string? confirmedRequestsScope;
     private string? confirmedResultsScope;
 
     public async Task<EducationDataApprovalReadResult> ReadAsync(int port, EducationOffice office, CancellationToken token)
     {
-        if (!office.SupportsEducationDataNotifications) return Unavailable("전북에서 사용할 수 있습니다.");
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (ownedTab is { } previous && previous.Port != port) await CloseOwnedTabAsync().ConfigureAwait(false);
-            var targets = await DevToolsDiscovery.GetTargetsAsync(port, token).ConfigureAwait(false);
-            if (ownedTab is { } old && !targets.Any(t => t.Id == old.Id))
-            {
-                ForgetOwnedTab();
-            }
-            if (!targets.Any(t => IsServiceTarget(t) && !EducationDataMonitorTabs.Contains(port, t.Id)))
+            if (!office.SupportsEducationDataNotifications)
             {
                 await CloseOwnedTabAsync().ConfigureAwait(false);
-                return Unavailable("전북 교데통 탭을 열어 주세요.");
+                return Unavailable("소속 교육청을 확인해 주세요.");
+            }
+            var origin = office.EducationDataOrigin;
+            if (ownedTab is { } previous && (previous.Port != port || previous.Origin != origin))
+                await CloseOwnedTabAsync().ConfigureAwait(false);
+            var targets = await DevToolsDiscovery.GetTargetsAsync(port, token).ConfigureAwait(false);
+            if (ownedTab is { } old)
+            {
+                var target = targets.FirstOrDefault(t => t.Id == old.Id);
+                if (target is null) ForgetOwnedTab();
+                else if (target.Url != "about:blank" && !IsServiceTarget(target, origin))
+                {
+                    // A different office's workspace now belongs to the user. Keep tracking
+                    // login redirects so the next poll does not open another helper tab.
+                    if (!EducationOfficeCatalog.All.Any(other => IsServiceTarget(target, other.EducationDataOrigin)))
+                        return Unavailable($"{office.Name} 교데통 로그인 상태를 확인해 주세요.");
+                    ForgetOwnedTab();
+                }
+            }
+            if (!targets.Any(t => IsServiceTarget(t, origin) && !EducationDataMonitorTabs.Contains(port, t.Id)))
+            {
+                await CloseOwnedTabAsync().ConfigureAwait(false);
+                return Unavailable($"{office.Name} 교데통 탭을 열어 주세요.");
             }
             if (ownedTab is null)
             {
                 token.ThrowIfCancellationRequested();
                 // Capture the ID even when the caller disconnects during creation.
                 using var creation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var tab = await DevToolsSession.CreateTargetAsync(port, new Uri(JeonbukOrigin + "/taskPotlMain"),
+                var tab = await DevToolsSession.CreateTargetAsync(port, new Uri(origin + "/taskPotlMain"),
                     creation.Token, background: true).ConfigureAwait(false);
-                ownedTab = (port, tab);
+                ownedTab = (port, origin, tab);
                 EducationDataMonitorTabs.Add(port, tab);
             }
             token.ThrowIfCancellationRequested();
             await using var session = await DevToolsSession.ConnectAsync(port, ownedTab.Value.Id, token).ConfigureAwait(false);
             await session.ResumeBackgroundPageAsync(token).ConfigureAwait(false);
-            var disposition = await session.EvaluateStringAsync(OwnershipScript, token).ConfigureAwait(false);
+            var disposition = await session.EvaluateStringAsync(OwnershipScript(origin), token).ConfigureAwait(false);
             if (disposition == "released")
             {
                 ForgetOwnedTab();
                 return Unavailable("사용 중인 탭은 그대로 두고 다음 주기에 조회용 탭을 준비합니다.");
             }
-            if (disposition == "unavailable") return Unavailable("교데통 로그인 상태를 확인해 주세요.");
-            return await ReadListsAsync(session, token).ConfigureAwait(false);
+            if (disposition is not ("owned" or "loading"))
+                return Unavailable($"{office.Name} 교데통 로그인 상태를 확인해 주세요.");
+            return await ReadListsAsync(session, origin, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception exception)
@@ -77,12 +92,12 @@ internal sealed class EducationDataApprovalReader
         {
             var targets = await DevToolsDiscovery.GetTargetsAsync(tab.Port, cleanup.Token).ConfigureAwait(false);
             var target = targets.FirstOrDefault(t => t.Id == tab.Id);
-            if (target is null || (!IsServiceTarget(target) && target.Url != "about:blank")) return;
-            if (IsServiceTarget(target))
+            if (target is null || (!IsServiceTarget(target, tab.Origin) && target.Url != "about:blank")) return;
+            if (IsServiceTarget(target, tab.Origin))
             {
                 await using var session = await DevToolsSession.ConnectAsync(tab.Port, tab.Id, cleanup.Token).ConfigureAwait(false);
-                var disposition = await session.EvaluateStringAsync(OwnershipScript, cleanup.Token).ConfigureAwait(false);
-                if (disposition is "released" or "unavailable") return;
+                var disposition = await session.EvaluateStringAsync(OwnershipScript(tab.Origin), cleanup.Token).ConfigureAwait(false);
+                if (disposition != "owned") return;
             }
             await DevToolsSession.CloseTargetAsync(tab.Port, tab.Id, cleanup.Token).ConfigureAwait(false);
         }
@@ -104,10 +119,10 @@ internal sealed class EducationDataApprovalReader
     }
 
     // If a user adopts the helper tab, its new purpose takes precedence over monitoring.
-    private const string OwnershipScript = """
+    private static string OwnershipScript(string origin) => $$"""
         (() => {
           if (location.href === 'about:blank') return 'loading';
-          if (location.origin !== 'https://jbe.edmgr.kr' || location.pathname !== '/taskPotlMain') return 'unavailable';
+          if (!location.href.startsWith({{JsonSerializer.Serialize(origin + "/")}}) || location.pathname !== '/taskPotlMain') return 'unavailable';
           const key = Symbol.for('OneClickPortal.EducationDataApprovalMonitor');
           if (!window[key]) {
             const state = { adopted: false };
@@ -121,31 +136,31 @@ internal sealed class EducationDataApprovalReader
 
     private static EducationDataApprovalReadResult Unavailable(string message) => new(null, null, null, message);
 
-    private async Task<EducationDataApprovalReadResult> ReadListsAsync(DevToolsSession session, CancellationToken token)
+    private async Task<EducationDataApprovalReadResult> ReadListsAsync(DevToolsSession session, string origin, CancellationToken token)
     {
-        var incoming = await ReadViewAsync(session, true, token).ConfigureAwait(false);
-        var outgoing = await ReadViewAsync(session, false, token).ConfigureAwait(false);
+        var incoming = await ReadViewAsync(session, origin, true, token).ConfigureAwait(false);
+        var outgoing = await ReadViewAsync(session, origin, false, token).ConfigureAwait(false);
         if (incoming is null && confirmedRequestsScope is null)
         {
             await Task.Delay(250, token).ConfigureAwait(false);
-            incoming = await ReadViewAsync(session, true, token).ConfigureAwait(false);
+            incoming = await ReadViewAsync(session, origin, true, token).ConfigureAwait(false);
         }
         if (outgoing is null && confirmedResultsScope is null)
         {
             await Task.Delay(250, token).ConfigureAwait(false);
-            outgoing = await ReadViewAsync(session, false, token).ConfigureAwait(false);
+            outgoing = await ReadViewAsync(session, origin, false, token).ConfigureAwait(false);
         }
-        // A newly mounted Jeonbuk app can transiently report a completed zero-row
+        // A newly mounted app can transiently report a completed zero-row
         // search while its startup lookup is still binding. Revisit the view and
         // establish each account's baseline only from two matching full searches.
         if (incoming is { } firstIn && firstIn.Scope != confirmedRequestsScope)
         {
-            incoming = await ConfirmInitialAsync(session, true, firstIn, token).ConfigureAwait(false);
+            incoming = await ConfirmInitialAsync(session, origin, true, firstIn, token).ConfigureAwait(false);
             confirmedRequestsScope = incoming?.Scope;
         }
         if (outgoing is { } firstOut && firstOut.Scope != confirmedResultsScope)
         {
-            outgoing = await ConfirmInitialAsync(session, false, firstOut, token).ConfigureAwait(false);
+            outgoing = await ConfirmInitialAsync(session, origin, false, firstOut, token).ConfigureAwait(false);
             confirmedResultsScope = outgoing?.Scope;
         }
         if (incoming is not null && outgoing is not null && incoming.Value.Scope != outgoing.Value.Scope)
@@ -159,18 +174,18 @@ internal sealed class EducationDataApprovalReader
     }
 
     private static async Task<(string Scope, IReadOnlyList<EducationDataApprovalResult> Rows)?> ConfirmInitialAsync(
-        DevToolsSession session, bool incoming, (string Scope, IReadOnlyList<EducationDataApprovalResult> Rows) first,
+        DevToolsSession session, string origin, bool incoming, (string Scope, IReadOnlyList<EducationDataApprovalResult> Rows) first,
         CancellationToken token)
     {
         var transientRetried = false;
         for (var repeat = 0; repeat < 2; repeat++)
         {
-            var next = await ReadViewAsync(session, incoming, token).ConfigureAwait(false);
+            var next = await ReadViewAsync(session, origin, incoming, token).ConfigureAwait(false);
             if (next is null && !transientRetried)
             {
                 transientRetried = true;
                 await Task.Delay(250, token).ConfigureAwait(false);
-                next = await ReadViewAsync(session, incoming, token).ConfigureAwait(false);
+                next = await ReadViewAsync(session, origin, incoming, token).ConfigureAwait(false);
             }
             if (next is not { } snapshot || snapshot.Scope != first.Scope) return null;
             if (first.Rows.Count == snapshot.Rows.Count && first.Rows.ToHashSet().SetEquals(snapshot.Rows)) return snapshot;
@@ -180,12 +195,12 @@ internal sealed class EducationDataApprovalReader
     }
 
     private static async Task<(string Scope, IReadOnlyList<EducationDataApprovalResult> Rows)?> ReadViewAsync(
-        DevToolsSession session, bool incoming, CancellationToken token)
+        DevToolsSession session, string origin, bool incoming, CancellationToken token)
     {
         // Navigate only the app-created observation tab. Each menu visit initiates the site's normal list query.
         for (var attempt = 0; attempt < 28; attempt++)
         {
-            var value = await session.EvaluateAsync(ViewScript(incoming, "open"), userGesture: true, cancellationToken: token).ConfigureAwait(false);
+            var value = await session.EvaluateAsync(ViewScript(origin, incoming, "open"), userGesture: true, cancellationToken: token).ConfigureAwait(false);
             if (value.ValueKind == JsonValueKind.String && value.GetString() == "opened") break;
             if (value.ValueKind != JsonValueKind.String || value.GetString() != "loading" || attempt == 27) return default;
             await Task.Delay(200, token).ConfigureAwait(false);
@@ -199,7 +214,7 @@ internal sealed class EducationDataApprovalReader
             JsonElement value = default;
             for (var attempt = 0; attempt < 28; attempt++)
             {
-                value = await session.EvaluateAsync(ViewScript(incoming, "read", page), userGesture: true, cancellationToken: token).ConfigureAwait(false);
+                value = await session.EvaluateAsync(ViewScript(origin, incoming, "read", page), userGesture: true, cancellationToken: token).ConfigureAwait(false);
                 if (value.ValueKind != JsonValueKind.String || value.GetString() != "loading") break;
                 await Task.Delay(200, token).ConfigureAwait(false);
             }
@@ -238,14 +253,14 @@ internal sealed class EducationDataApprovalReader
 
     // Observed on the Jeonbuk UI: m01 lists the signed-in user's requests and their results.
     // m02 lists decisions assigned to this user. Only the regular search button may be clicked.
-    internal static string ViewScript(bool incoming, string operation, int page = 1) => $$"""
+    internal static string ViewScript(string origin, bool incoming, string operation, int page = 1) => $$"""
         (async () => {
           try {
             const incoming = {{(incoming ? "true" : "false")}};
             const operation = {{JsonSerializer.Serialize(operation)}};
             const page = {{page}};
             if (location.href === 'about:blank') return 'loading';
-            if (location.origin !== 'https://jbe.edmgr.kr' || location.pathname !== '/taskPotlMain') return 'unavailable';
+            if (!location.href.startsWith({{JsonSerializer.Serialize(origin + "/")}}) || location.pathname !== '/taskPotlMain') return 'unavailable';
             if (globalThis[Symbol.for('OneClickPortal.EducationDataApprovalMonitor')]?.adopted
                 || document.visibilityState === 'visible' && document.hasFocus()) return 'busy';
             const visible = el => {
@@ -262,7 +277,7 @@ internal sealed class EducationDataApprovalReader
               const session = root?.lookup('dmSession');
               const user = String(session?.getValue('userId') || '').trim();
               const office = String(session?.getValue('ognzCd') || '').trim();
-              return user && office ? JSON.stringify([user, office]) : '';
+              return user && office ? JSON.stringify([location.origin, user, office]) : '';
             };
             const account = identity();
             if (!account) return 'loading';
@@ -358,9 +373,10 @@ internal sealed class EducationDataApprovalReader
         })()
         """;
 
-    private static bool IsServiceTarget(DevToolsTarget target) => target.Type == "page"
+    private static bool IsServiceTarget(DevToolsTarget target, string origin) => target.Type == "page"
         && Uri.TryCreate(target.Url, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0
-        && string.Equals(uri.GetLeftPart(UriPartial.Authority), JeonbukOrigin, StringComparison.OrdinalIgnoreCase);
+        && uri.AbsolutePath == "/taskPotlMain"
+        && string.Equals(uri.GetLeftPart(UriPartial.Authority), origin, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDigest(string? value) => value is { Length: 64 }
         && value.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');

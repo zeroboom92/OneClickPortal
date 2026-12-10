@@ -55,6 +55,7 @@ public sealed partial class MainForm : Form
     private bool _isClosing;
     private string? _connectedProcessName;
     private int? _devToolsPort;
+    private string? _connectedEducationOfficeCode;
     private CancellationTokenSource? _workflowCancellationSource;
     private CancellationTokenSource? _sessionCheckCancellationSource;
     private CancellationTokenSource? _settingsEducationDataOpen;
@@ -717,7 +718,7 @@ public sealed partial class MainForm : Form
             _displayMode,
             AppPreferences.GetLoginBrowser(),
             AppPreferences.IsNiceApprovalMenuEnabled(),
-            AppPreferences.AreEducationDataNotificationsEnabled());
+            AppPreferences.AreEducationDataNotificationsEnabled);
         var wasExpanded = _topDock?.IsExpanded == true;
         using var autoHidePause = _topDock?.SuspendAutoHide();
         dialog.WindowOpacityPreviewChanged += (_, _) =>
@@ -749,7 +750,8 @@ public sealed partial class MainForm : Form
                 AppPreferences.SetDisplayMode(dialog.DisplayMode);
             AppPreferences.SetLoginBrowser(dialog.LoginBrowser);
             AppPreferences.SetNiceApprovalMenuEnabled(dialog.NiceApprovalMenuEnabled);
-            AppPreferences.SetEducationDataNotificationsEnabled(dialog.EducationDataNotificationsEnabled);
+            foreach (var (officeCode, enabled) in dialog.EducationDataChanges)
+                AppPreferences.SetEducationDataNotificationsEnabled(officeCode, enabled);
             RefreshApprovalActionPresentation();
             ApplyWindowOpacity();
             if (_displayMode != dialog.DisplayMode)
@@ -793,9 +795,10 @@ public sealed partial class MainForm : Form
         var office = EducationOfficeCatalog.GetByCode(dialog.EducationOfficeCode);
         if (!office.SupportsEducationDataNotifications || !dialog.EducationDataNotificationsEnabled) return;
         if (!IsBrowserConnected() || _devToolsPort is not int port
+            || !string.Equals(_connectedEducationOfficeCode, office.Code, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(AppPreferences.GetEducationOfficeCode(), office.Code, StringComparison.OrdinalIgnoreCase))
         {
-            dialog.SetEducationDataHint("저장 후 전북 업무포털에 연결하면 탭을 엽니다.");
+            dialog.SetEducationDataHint($"저장 후 {office.Name} 업무포털에 연결하면 탭을 엽니다.");
             return;
         }
         if (_settingsEducationDataOpen is { IsCancellationRequested: false })
@@ -806,12 +809,15 @@ public sealed partial class MainForm : Form
 
         var generation = _connectionGeneration;
         bool SameConnection() => !_isClosing && generation == _connectionGeneration
-            && port == _devToolsPort && IsBrowserConnected();
-        bool CanUpdateHint() => !dialog.IsDisposed && !dialog.Disposing && dialog.EducationDataNotificationsEnabled;
+            && port == _devToolsPort && IsBrowserConnected()
+            && string.Equals(_connectedEducationOfficeCode, office.Code, StringComparison.OrdinalIgnoreCase);
+        bool SameSelection() => dialog.EducationDataNotificationsEnabled
+            && string.Equals(dialog.EducationOfficeCode, office.Code, StringComparison.OrdinalIgnoreCase);
+        bool CanUpdateHint() => !dialog.IsDisposed && !dialog.Disposing && SameSelection();
         using var opening = new CancellationTokenSource();
         void OnDialogClosed(object? sender, FormClosedEventArgs e)
         {
-            if (dialog.DialogResult != DialogResult.OK || !dialog.EducationDataNotificationsEnabled)
+            if (dialog.DialogResult != DialogResult.OK || !SameSelection())
                 opening.Cancel();
         }
         dialog.FormClosed += OnDialogClosed;
@@ -826,7 +832,8 @@ public sealed partial class MainForm : Form
             bool opened;
             try
             {
-                if (!SameConnection() || (!dialog.IsDisposed && !dialog.EducationDataNotificationsEnabled)) return;
+                if (!SameConnection() || !(dialog.IsDisposed
+                    ? AppPreferences.AreEducationDataNotificationsEnabled(office.Code) : SameSelection())) return;
                 var controller = new PortalWorkflowController(port, office, _ => { });
                 opened = await controller.TryPrepareEducationDataAsync(opening.Token);
             }
@@ -1032,6 +1039,7 @@ public sealed partial class MainForm : Form
         _sourceExtendedStyle = NativeMethods.GetWindowLong(selected.Handle, NativeMethods.GWL_EXSTYLE);
         _connectedProcessName = selected.DisplayName;
         _devToolsPort = null;
+        _connectedEducationOfficeCode = null;
 
         _workflowRunning = true;
         _workflowCancellationSource = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -1058,6 +1066,7 @@ public sealed partial class MainForm : Form
                 throw new InvalidOperationException("선택한 브라우저 창이 변경되었습니다. 창 목록을 새로고침한 뒤 다시 선택해 주세요.");
             }
             _devToolsPort = discovery.Port;
+            _connectedEducationOfficeCode = discovery.Port.HasValue ? educationOffice.Code : null;
             if (_devToolsPort is null)
             {
                 keepPendingTaskAfterFailure = _pendingTaskKind is not null;
@@ -1090,7 +1099,7 @@ public sealed partial class MainForm : Form
                         await CheckAbsenceReportsOnConnectAsync(_devToolsPort.Value, educationOffice, token);
                     });
                 await CheckNiceApprovalsOnConnectAsync(_workflowCancellationSource.Token);
-                if (educationOffice.SupportsEducationDataNotifications && AppPreferences.AreEducationDataNotificationsEnabled())
+                if (educationOffice.SupportsEducationDataNotifications && AppPreferences.AreEducationDataNotificationsEnabled(educationOffice.Code))
                 {
                     SetConnectionStatus("교데통 탭 확인 중");
                     // Core preparation has finished. Allow the optional lookup its own short
@@ -1118,6 +1127,7 @@ public sealed partial class MainForm : Form
             _sourceWindow = IntPtr.Zero;
             _connectedProcessName = null;
             _devToolsPort = null;
+            _connectedEducationOfficeCode = null;
         }
         catch (PortalSessionExpiredException exception)
         {
@@ -1186,6 +1196,7 @@ public sealed partial class MainForm : Form
         _sourceTransparent = false;
         _connectedProcessName = null;
         _devToolsPort = null;
+        _connectedEducationOfficeCode = null;
         _connectionGeneration++;
     }
 
@@ -1913,6 +1924,7 @@ public sealed partial class MainForm : Form
         _sourceWindow = IntPtr.Zero;
         _connectedProcessName = null;
         _devToolsPort = null;
+        _connectedEducationOfficeCode = null;
         _notifiedExpiredSystems.Clear();
         _notifiedRecoverySystems.Clear();
         _confirmedExpiredSystems.Clear();
@@ -1948,6 +1960,7 @@ public sealed partial class MainForm : Form
             _sourceTransparent = false;
             _connectedProcessName = null;
             _devToolsPort = null;
+            _connectedEducationOfficeCode = null;
             UpdateConnectionControls();
             SetConnectionStatus("연결 끊김");
         }
