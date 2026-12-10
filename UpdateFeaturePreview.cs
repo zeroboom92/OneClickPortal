@@ -12,6 +12,7 @@ internal sealed class UpdateFeaturePreview : Control
     private readonly bool _browserChoicePreview;
     private readonly bool _approvalNotificationsPreview;
     private readonly bool _educationDataPreview;
+    private readonly bool _regionalEducationDataPreview;
 
     public UpdateFeaturePreview() : this(UpdateHistory.Current.Version) { }
 
@@ -21,6 +22,7 @@ internal sealed class UpdateFeaturePreview : Control
         _browserChoicePreview = version == "1.4.3";
         _approvalNotificationsPreview = version == "1.4.6";
         _educationDataPreview = version == "1.4.8";
+        _regionalEducationDataPreview = version == "1.4.9";
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         SetStyle(ControlStyles.Selectable, false);
@@ -28,6 +30,14 @@ internal sealed class UpdateFeaturePreview : Control
         BackColor = Color.White;
         TabStop = false;
         AccessibleRole = AccessibleRole.Graphic;
+        if (_regionalEducationDataPreview)
+        {
+            AccessibleName = "전국 교데통 내부승인 알림";
+            AccessibleDescription = "시험운영 중입니다. 설정에서 소속 교육청을 선택하고 ‘교데통 알림 받기’를 켭니다. "
+                + "알림센터에서 새로 받은 승인 요청을 누르면 열려 있는 교데통 탭의 ‘내부승인 → 처리’로, "
+                + "보낸 요청의 처리 결과를 누르면 같은 탭의 ‘내부승인 → 요청’으로 이동합니다.";
+            return;
+        }
         if (_educationDataPreview)
         {
             AccessibleName = "전북 교데통 내부승인 알림";
@@ -69,9 +79,9 @@ internal sealed class UpdateFeaturePreview : Control
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.Clear(BackColor);
         var scale = Math.Min(Width / 532f, Height / 299f);
-        if (_educationDataPreview)
+        if (_educationDataPreview || _regionalEducationDataPreview)
         {
-            DrawEducationDataNotifications(graphics, scale);
+            DrawEducationDataNotifications(graphics, scale, _regionalEducationDataPreview);
             return;
         }
         if (_approvalNotificationsPreview)
@@ -146,7 +156,7 @@ internal sealed class UpdateFeaturePreview : Control
             alignment: TextFormatFlags.HorizontalCenter);
     }
 
-    private static void DrawEducationDataNotifications(Graphics graphics, float scale)
+    private static void DrawEducationDataNotifications(Graphics graphics, float scale, bool regional)
     {
         Rectangle R(int x, int y, int width, int height) => new(
             (int)Math.Round(x * scale), (int)Math.Round(y * scale),
@@ -154,16 +164,44 @@ internal sealed class UpdateFeaturePreview : Control
         var border = Color.FromArgb(216, 226, 238);
         var lightBlue = Color.FromArgb(235, 244, 255);
         DrawSurface(graphics, R(1, 1, 530, 297), Color.FromArgb(247, 249, 252), border, 10 * scale);
-        DrawSurface(graphics, R(18, 18, 496, 59), Color.White, border, 7 * scale);
-        DrawText(graphics, "설정", R(34, 29, 56, 36), 16 * scale, Ink, bold: true);
-        DrawSurface(graphics, R(100, 37, 19, 19), Blue, Blue, 3 * scale);
-        using (var check = new Pen(Color.White, 2 * scale))
+        if (regional)
+        {
+            DrawText(graphics, "설정", R(26, 13, 56, 25), 15 * scale, Ink, bold: true);
+            DrawSurface(graphics, R(438, 13, 76, 25), Color.FromArgb(255, 245, 221),
+                Color.FromArgb(242, 222, 177), 5 * scale);
+            DrawText(graphics, "시험운영", R(438, 13, 76, 25), 12 * scale, Color.FromArgb(129, 83, 22),
+                bold: true, alignment: TextFormatFlags.HorizontalCenter);
+            DrawSurface(graphics, R(18, 44, 496, 44), Color.White, border, 7 * scale);
+            DrawText(graphics, "소속 교육청", R(31, 48, 96, 35), 14 * scale, Ink);
+            DrawSurface(graphics, R(131, 50, 132, 31), Color.White, border, 5 * scale);
+            DrawText(graphics, "지역 선택", R(143, 50, 89, 31), 13 * scale, Muted);
+            using (var caret = new Pen(Muted, 1.5f * scale))
+                graphics.DrawLines(caret, new[]
+                {
+                    new PointF(239 * scale, 64 * scale), new PointF(244 * scale, 69 * scale),
+                    new PointF(249 * scale, 64 * scale),
+                });
+            DrawSettingCheck(291, 56);
+            DrawText(graphics, "교데통 알림 받기", R(319, 48, 179, 35), 15 * scale, Ink);
+        }
+        else
+        {
+            DrawSurface(graphics, R(18, 18, 496, 59), Color.White, border, 7 * scale);
+            DrawText(graphics, "설정", R(34, 29, 56, 36), 16 * scale, Ink, bold: true);
+            DrawSettingCheck(100, 37);
+            DrawText(graphics, "교데통 알림 받기 (전북)", R(128, 29, 366, 36), 16 * scale, Ink);
+        }
+
+        void DrawSettingCheck(int x, int y)
+        {
+            DrawSurface(graphics, R(x, y, 19, 19), Blue, Blue, 3 * scale);
+            using var check = new Pen(Color.White, 2 * scale);
             graphics.DrawLines(check, new[]
             {
-                new PointF(104 * scale, 46 * scale), new PointF(108 * scale, 50 * scale),
-                new PointF(115 * scale, 42 * scale),
+                new PointF((x + 4) * scale, (y + 9) * scale), new PointF((x + 8) * scale, (y + 13) * scale),
+                new PointF((x + 15) * scale, (y + 5) * scale),
             });
-        DrawText(graphics, "교데통 알림 받기 (전북)", R(128, 29, 366, 36), 16 * scale, Ink);
+        }
 
         DrawText(graphics, "알림센터", R(25, 94, 211, 32), 16 * scale, Ink, bold: true);
         DrawText(graphics, "열려 있는 교데통 탭", R(302, 94, 203, 32), 16 * scale, Ink, bold: true);

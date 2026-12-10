@@ -12,13 +12,13 @@ const run = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 
-test('all 32 previous announcement entries remain unchanged behind the new release', async () => {
+test('all 33 previous announcement entries remain unchanged behind the new release', async () => {
   const history = await readFile(join(root, 'UpdateHistory.cs'), 'utf8');
-  const marker = '// v1.4.6: notification improvements approved for publication.';
+  const marker = 'new("1.4.8", new DateOnly(2026, 12, 9),';
   assert.ok(history.includes(marker));
   const preserved = history.slice(history.indexOf(marker)).replaceAll('\r\n', '\n').trim();
   assert.equal(createHash('sha256').update(preserved).digest('hex'),
-    '0652e5c6652ac40e8af110b266d5f883d23752f7df43d4f166f79fd41080a710',
+    '832c3fd075643a6027f9e3e6dc900e932422a95093a79e7f49a43e9c0ffc6f51',
     'A preceding release entry or its immutable history helpers changed.');
 });
 
@@ -70,20 +70,20 @@ internal static class Program
         }
 
         Check(UpdateAnnouncement.CurrentVersion == "9.9.9", "Installed version must come from the assembly.");
-        Check(UpdateHistory.Current.Version == "1.4.8" && UpdateHistory.Releases.Count == 33
-            && UpdateHistory.Releases[1].Version == "1.4.6" && UpdateHistory.Releases[2].Version == "1.4.3"
-            && UpdateHistory.Releases[3].Version == "1.4.0"
-            && UpdateHistory.Current.Title == "전북 교데통 내부승인 알림"
-            && UpdateHistory.Current.Summary == "설정에서 ‘교데통 알림 받기’를 켜면 받은 요청과 보낸 요청의 처리 결과를 알려드립니다.\n알림을 누르면 열려 있는 교데통 탭에서 해당 목록으로 이동합니다.",
+        Check(UpdateHistory.Current.Version == "1.4.9" && UpdateHistory.Releases.Count == 34
+            && UpdateHistory.Releases[1].Version == "1.4.8" && UpdateHistory.Releases[2].Version == "1.4.6"
+            && UpdateHistory.Releases[3].Version == "1.4.3" && UpdateHistory.Releases[4].Version == "1.4.0"
+            && UpdateHistory.Current.Title == "전국 교데통 내부승인 알림"
+            && UpdateHistory.Current.Summary == "설정에서 소속 교육청을 선택하고 ‘교데통 알림 받기’를 켜세요.\n시험운영 중 문제가 생기면 aa73667250@gmail.com으로 문의해 주세요.",
             "The approval announcement must precede the preserved earlier history with the reviewed content.");
         Check(UpdateAnnouncement.AnnouncementVersion == UpdateHistory.Current.Version,
             "Announcement identity must follow its content rather than the installed version.");
         Check(UpdateAnnouncement.Title == UpdateHistory.Current.Title
             && UpdateAnnouncement.Summary == UpdateHistory.Current.Summary, "Announcement content diverged from history.");
-        Check(!UpdateAnnouncement.ShouldShow("1.4.8"), "Acknowledged unchanged content was shown again.");
+        Check(!UpdateAnnouncement.ShouldShow("1.4.9"), "Acknowledged unchanged content was shown again.");
         Check(UpdateAnnouncement.ShouldShow(null) && UpdateAnnouncement.ShouldShow("1.3.2")
             && UpdateAnnouncement.ShouldShow("1.4.0") && UpdateAnnouncement.ShouldShow("1.4.3")
-            && UpdateAnnouncement.ShouldShow("1.4.6") && UpdateAnnouncement.ShouldShow("9.9.9"),
+            && UpdateAnnouncement.ShouldShow("1.4.6") && UpdateAnnouncement.ShouldShow("1.4.8") && UpdateAnnouncement.ShouldShow("9.9.9"),
             "Unacknowledged new content was incorrectly suppressed by a previous announcement or installed version.");
 
         // Only the owner object is constructed. The dialog and preferences below
@@ -101,6 +101,10 @@ internal static class Program
             && AppPreferences.Writes.Count == 0, "Acknowledging the Chrome announcement suppressed the new approval announcement.");
 
         Reset("1.4.8");
+        Check(!UpdateAnnouncement.Show(owner) && UpdateAnnouncementForm.Shown == 1
+            && AppPreferences.Writes.Count == 0, "Acknowledging the Jeonbuk announcement suppressed the nationwide announcement.");
+
+        Reset("1.4.9");
         Check(!UpdateAnnouncement.Show(owner) && UpdateAnnouncementForm.Shown == 0
             && AppPreferences.Writes.Count == 0, "The acknowledged approval announcement was displayed or saved again.");
 
@@ -108,20 +112,20 @@ internal static class Program
         UpdateAnnouncementForm.NextOpenSettings = true;
         Check(UpdateAnnouncement.Show(owner) && UpdateAnnouncementForm.Shown == 1,
             "An unacknowledged announcement did not follow its normal settings action.");
-        Check(AppPreferences.Writes.SequenceEqual(new string?[] { "1.4.8" }),
+        Check(AppPreferences.Writes.SequenceEqual(new string?[] { "1.4.9" }),
             "The hide choice was saved against the installed version instead of the announcement version.");
 
-        Reset("1.4.8");
+        Reset("1.4.9");
         UpdateAnnouncement.Show(owner, force: true);
         Check(UpdateAnnouncementForm.Shown == 1 && UpdateAnnouncementForm.InitialHidden
             && AppPreferences.Writes.Count == 0, "Manual replay lost or rewrote the existing hide choice.");
 
-        Reset("1.4.8", nextHidden: false);
+        Reset("1.4.9", nextHidden: false);
         UpdateAnnouncement.Show(owner, force: true);
         Check(UpdateAnnouncementForm.InitialHidden && AppPreferences.Writes.SequenceEqual(new string?[] { null }),
             "Unchecking the hide choice during manual replay did not clear it.");
 
-        Reset("1.4.8", nextHidden: true);
+        Reset("1.4.9", nextHidden: true);
         UpdateAnnouncement.Show(owner, preview: true);
         Check(UpdateAnnouncementForm.Shown == 1 && !UpdateAnnouncementForm.InitialHidden
             && AppPreferences.Reads == 0 && AppPreferences.Writes.Count == 0,
