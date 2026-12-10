@@ -128,22 +128,27 @@ test('received requests open 처리 and outgoing result changes open 요청, inc
   }
 });
 
-test('Gyeongbuk alerts navigate inside its service while a tab from another region receives no click', async () => {
-  const gyeongbuk = navigationPage({ region: 'gbe' });
-  const jeonbuk = navigationPage();
-  const local = await gyeongbuk.evaluate('inspectTab');
-  assert.ok(local.scope && local.scope !== (await jeonbuk.evaluate('inspectTab')).scope);
-  for (const [page, wrongRegion] of [[gyeongbuk, 'jbe'], [jeonbuk, 'gbe']]) {
-    assert.equal((await page.evaluate('inspectTab', wrongRegion)).scope, '');
-    for (const action of ['openIncoming', 'openOutgoing']) assert.equal(page.evaluate(action, wrongRegion), 'login');
-    assert.deepEqual(page.clicks, []);
+test('approval clicks navigate within their own office and reject another office in all 17 regions', async () => {
+  const regions = Object.keys(scripts);
+  assert.equal(regions.length, 17);
+  const scopes = new Set();
+  for (const region of regions) {
+    const page = navigationPage({ region });
+    const wrongRegion = region === 'jbe' ? 'gbe' : 'jbe';
+    const { scope } = await page.evaluate('inspectTab');
+    assert.ok(scope, region);
+    scopes.add(scope);
+    assert.equal((await page.evaluate('inspectTab', wrongRegion)).scope, '', region);
+    for (const action of ['openIncoming', 'openOutgoing']) assert.equal(page.evaluate(action, wrongRegion), 'login', region);
+    assert.deepEqual(page.clicks, [], region);
+    for (const [action, view, inspect] of [['openIncoming', 'm02', 'incoming'], ['openOutgoing', 'm01', 'outgoing']]) {
+      assert.equal(page.evaluate(action), 'opened', region);
+      page.mount(view);
+      assert.equal(page.evaluate(inspect), 'selected', region);
+    }
+    assert.deepEqual(page.clicks, ['internal-process', 'internal-request'], region);
   }
-  for (const [action, view, inspect] of [['openIncoming', 'm02', 'incoming'], ['openOutgoing', 'm01', 'outgoing']]) {
-    assert.equal(gyeongbuk.evaluate(action), 'opened');
-    gyeongbuk.mount(view);
-    assert.equal(gyeongbuk.evaluate(inspect), 'selected');
-  }
-  assert.deepEqual(gyeongbuk.clicks, ['internal-process', 'internal-request']);
+  assert.equal(scopes.size, regions.length);
 });
 
 test('a cached hidden list cannot confirm arrival and a visible destination remains valid beside a hidden list', () => {
@@ -210,8 +215,7 @@ class Probe
     {
         if (args[0] == "scripts")
         {
-            var offices = new[] { EducationOfficeCatalog.GetByCode("jbe"), EducationOfficeCatalog.GetByCode("gbe") };
-            Console.WriteLine(JsonSerializer.Serialize(offices.ToDictionary(office => office.Code, office => new {
+            Console.WriteLine(JsonSerializer.Serialize(EducationOfficeCatalog.All.ToDictionary(office => office.Code, office => new {
                 incoming = PortalWorkflowController.EducationDataApprovalNavigationScript(office, true, false),
                 openIncoming = PortalWorkflowController.EducationDataApprovalNavigationScript(office, true, true),
                 outgoing = PortalWorkflowController.EducationDataApprovalNavigationScript(office, false, false),
@@ -320,7 +324,7 @@ class Probe
         var local = service with { Id = "local-monitor" };
         var foreign = service with { Id = "foreign-monitor" };
         var controller = new PortalWorkflowController("jbe");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         EducationDataMonitorTabs.Add(1, local.Id);
         try {
             async Task CheckChoice(string winner, bool incoming, string reason) {
@@ -384,18 +388,25 @@ class Probe
                     "missing native foreground confirmation must prevent a successful navigation");
             }
             Fixture.FailConfirmationAt = 0;
-            Fixture.Office = EducationOfficeCatalog.GetByCode("gbe");
-            controller = new PortalWorkflowController("gbe");
-            Fixture.Tabs = [portal, service, service with { Id = "unknown", Url = "https://unlisted.edmgr.kr/" },
-                portal with { Id = "gbe-portal", Url = Fixture.Office.PortalUri.AbsoluteUri }];
-            Fixture.Actions.Clear();
-            bool missing = false;
-            try { await controller.OpenEducationDataApprovalAsync(true, deadline.Token); }
-            catch (InvalidOperationException error) { missing = error.Message.Contains("경북"); }
-            Check(missing && Fixture.Actions.Count == 0, "foreign service, portal or alias must not open for Gyeongbuk");
-            Fixture.Tabs.Add(service with { Id = "gbe-user", Url = Fixture.Office.EducationDataOrigin + "/taskPotlMain" });
-            await CheckChoice("gbe-user", true, "open Gyeongbuk's incoming list in the existing local tab");
-            await CheckChoice("gbe-user", false, "open Gyeongbuk's outgoing list in the same tab");
+            foreach (var office in EducationOfficeCatalog.All) {
+                Fixture.Office = office;
+                controller = new PortalWorkflowController(office.Code);
+                var foreignCode = office.Code == "jbe" ? "gbe" : "jbe";
+                Fixture.Tabs = [
+                    portal with { Id = "regional-portal", Url = office.PortalUri.AbsoluteUri },
+                    service with { Id = "other-region", Url = $"https://{foreignCode}.edmgr.kr/taskPotlMain" },
+                    service with { Id = "unlisted", Url = "https://unlisted.edmgr.kr/taskPotlMain" },
+                    service with { Id = "foreign-monitor", Url = $"https://{office.Code}.edmgr.kr/taskPotlMain" },
+                ];
+                Fixture.Actions.Clear();
+                bool missing = false;
+                try { await controller.OpenEducationDataApprovalAsync(true, deadline.Token); }
+                catch (InvalidOperationException error) { missing = error.Message.Contains(office.Name); }
+                Check(missing && Fixture.Actions.Count == 0, office.Code + " must not act on a foreign or helper tab");
+                Fixture.Tabs.Add(service with { Id = "regional-user", Url = $"https://{office.Code}.edmgr.kr/taskPotlMain" });
+                await CheckChoice("regional-user", true, office.Code + " did not open the incoming list in the existing tab");
+                await CheckChoice("regional-user", false, office.Code + " did not open the outgoing list in the existing tab");
+            }
             Console.WriteLine("target checks passed");
         } finally { EducationDataMonitorTabs.Remove(1, local.Id); }
     }

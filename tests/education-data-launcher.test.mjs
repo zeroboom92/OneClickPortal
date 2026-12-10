@@ -119,6 +119,19 @@ test('each office opens its own service link and leaves other regional or unlist
   }
 });
 
+test('recognizes the education data portal label while preserving the regional HTTPS restriction', () => {
+  const portal = 'https://goe.eduptl.kr';
+  const regionLink = control('교육데이터포털 (새창열림)', { href: 'https://goe.edmgr.kr/main' });
+  const publicLink = control('교육데이터포털', { href: 'https://www.edmgr.kr/' });
+  const doc = menuFixture([regionLink, publicLink], [], portal);
+  assert.equal(evaluateMenu(doc, false, undefined, 'goe'), 'goe.edmgr.kr');
+  assert.equal(evaluateMenu(doc, true, 'goe.edmgr.kr', 'goe'), true);
+  assert.deepEqual(regionLink.clicks, ['_blank']);
+  assert.deepEqual(publicLink.clicks, []);
+  const redirect = control('교육데이터포털', { href: '/go/data' });
+  assert.equal(evaluateMenu(menuFixture([redirect], [], portal), true, undefined, 'goe'), true);
+});
+
 test('opens an unambiguous service button in a visible same-origin portal frame', () => {
   const button = control('교데통');
   const other = control(service);

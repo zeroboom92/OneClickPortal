@@ -81,7 +81,8 @@ internal sealed partial class PortalWorkflowController
           const serviceOrigin = {{JsonSerializer.Serialize(office.EducationDataOrigin)}};
           const names = ['교육행정데이터통합관리', '교육행정데이터통합관리시스템', '교데통',
             '교육행정데이터통합관리(교데통)', '교육행정데이터통합관리시스템(교데통)',
-            '교데통(교육행정데이터통합관리)', '교데통(교육행정데이터통합관리시스템)'];
+            '교데통(교육행정데이터통합관리)', '교데통(교육행정데이터통합관리시스템)',
+            '교육데이터포털', '교육데이터포털(교데통)', '교데통(교육데이터포털)'];
           const normalize = value => (value || '').replace(/\s+/g, '').replace(/\(새창(?:열림|열기)?\)$/, '');
           const visible = el => {
             const rect = el.getBoundingClientRect();

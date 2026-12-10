@@ -236,26 +236,35 @@ test('successful empty views, filter and transport failures, duplicate IDs, and 
   assert.ok(observations.every(observation => observation.alerts.length === 0));
 });
 
-test('Jeonbuk and Gyeongbuk use their own observation tab and baseline on the same connection', async () => {
-  const userUrls = [serviceUrl('jbe'), serviceUrl('gbe')];
+test('all 17 offices use their own observation tab, baseline and alert source on the same connection', async () => {
+  const codes = ['sen', 'goe', 'gne', 'pen', 'dge', 'dje', 'gbe', 'sje', 'use', 'ice', 'gen', 'jne', 'jbe', 'cne', 'cbe', 'gwe', 'jje'];
+  const userUrls = codes.map(serviceUrl);
   const same = { userUrls, received: { rows: [row('shared-request')] }, sent: { rows: [row('shared-result')] } };
-  const jeonbuk = { ...same, code: 'jbe' }, gyeongbuk = { ...same, code: 'gbe' };
-  const changed = { ...gyeongbuk, received: { rows: [row('shared-request'), row('new-request')] },
+  const changed = { ...same, received: { rows: [row('shared-request'), row('new-request')] },
     sent: { rows: [row('shared-result', '승인완료')] } };
-  const { observations: [first, switched, later, returned], actions } = await observe([jeonbuk, gyeongbuk, changed, jeonbuk]);
-  for (const sample of [first, switched, returned]) {
-    assert.match(sample.result.Scope, /^[0-9a-f]{64}$/);
-    assert.deepEqual(sample.alerts, []);
+
+  const returnedCode = codes[0];
+  const polls = codes.flatMap(code => [{ ...same, code }, { ...changed, code }]);
+  const { observations, actions } = await observe([...polls, { ...changed, code: returnedCode }]);
+  const scopes = new Set();
+  for (const [index, code] of codes.entries()) {
+    const [initial, updated] = observations.slice(2 * index, 2 * index + 2);
+    assert.match(initial.result.Scope, /^[0-9a-f]{64}$/, code);
+    assert.deepEqual(initial.alerts, [], code);
+    assert.equal(updated.result.Scope, initial.result.Scope, code);
+    assert.deepEqual(updated.alerts.sort(), ['EducationDataRequest', 'EducationDataResult'], code);
+    assert.deepEqual(updated.offices, [code, code], code);
+    scopes.add(initial.result.Scope);
   }
-  assert.notEqual(first.result.Scope, switched.result.Scope);
-  assert.equal(returned.result.Scope, first.result.Scope);
-  assert.equal(later.result.Scope, switched.result.Scope);
-  assert.deepEqual(later.alerts.sort(), ['EducationDataRequest', 'EducationDataResult']);
-  assert.deepEqual(actions.filter(([kind]) => ['create', 'close'].includes(kind)), [
-    ['create', 'monitor-1', serviceUrl('jbe')], ['close', 'monitor-1'],
-    ['create', 'monitor-2', serviceUrl('gbe')], ['close', 'monitor-2'],
-    ['create', 'monitor-3', serviceUrl('jbe')], ['close', 'monitor-3'],
-  ]);
+  assert.equal(scopes.size, codes.length);
+  const returned = observations.at(-1);
+  assert.equal(returned.result.Scope, observations[0].result.Scope);
+  assert.deepEqual(returned.alerts, []);
+  const expectedActions = [...codes, returnedCode].flatMap((code, index) => {
+    const tab = 'monitor-' + (index + 1);
+    return [['create', tab, serviceUrl(code)], ['close', tab]];
+  });
+  assert.deepEqual(actions.filter(([kind]) => ['create', 'close'].includes(kind)), expectedActions);
 });
 
 test('monitor requires the expected service page and stops if a tab changes region', async () => {
@@ -323,11 +332,12 @@ for (int poll = 0; poll < polls.Length; poll++) {
     var config = polls[poll];
     DevToolsDiscovery.UserUrls = config.UserUrls;
     if (config.MovedMonitorUrl != null) DevToolsDiscovery.Monitors[DevToolsDiscovery.Monitors.Keys.Single()] = config.MovedMonitorUrl;
-    var result = await reader.ReadAsync(9222, EducationOfficeCatalog.GetByCode(config.Code), CancellationToken.None);
+    var office = EducationOfficeCatalog.FindByCode(config.Code) ?? throw new Exception("Unknown test office");
+    var result = await reader.ReadAsync(9222, office, CancellationToken.None);
     var added = result.Scope is null ? Array.Empty<PortalNotification>()
-        : center.ObserveEducationDataApprovals(result.Scope, result.Requests, result.Results, officeCode: config.Code);
+        : center.ObserveEducationDataApprovals(result.Scope, result.Requests, result.Results, officeCode: office.Code);
     Console.WriteLine(JsonSerializer.Serialize(new { result, alerts = added.Select(entry => entry.Kind.ToString()),
-        counts = added.Select(entry => entry.ItemCount) }));
+        counts = added.Select(entry => entry.ItemCount), offices = added.Select(entry => entry.EducationOfficeCode) }));
 }
 await reader.CloseAsync();
 internal sealed record Poll(string Code, string[] UserUrls, string? MovedMonitorUrl);

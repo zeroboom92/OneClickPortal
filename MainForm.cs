@@ -1108,7 +1108,7 @@ public sealed partial class MainForm : Form
                     if (!await controller.TryPrepareEducationDataAsync(_workflowCancellationSource.Token))
                     {
                         sessionNotice = new SessionNotice("교데통 탭 확인",
-                            "교데통 탭을 확인하지 못했습니다. ‘원본 열기’로 업무포털의 교육행정데이터통합관리 메뉴와 로그인 상태를 확인해 주세요.\r\n\r\n나이스와 K-에듀파인은 계속 이용하실 수 있습니다.");
+                            "교데통 탭을 확인하지 못했습니다. ‘원본 열기’로 업무포털의 교육행정데이터통합관리 또는 교육데이터포털 메뉴와 로그인 상태를 확인해 주세요.\r\n\r\n나이스와 K-에듀파인은 계속 이용하실 수 있습니다.");
                     }
                 }
                 UpdateAutoRefreshTimer();

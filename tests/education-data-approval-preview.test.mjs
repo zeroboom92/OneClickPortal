@@ -194,11 +194,24 @@ internal static class Probe {
             notificationWindow.Close();
             tray.OpenFromBalloon();
             notificationWindow = form.OwnedForms.OfType<NotificationCenterForm>().Single();
+            list = Children(notificationWindow).OfType<ListBox>().Single();
             using var other = new EducationDataApprovalPreviewForm(EducationOfficeCatalog.GetByCode("jbe"));
             Check(Field<NotificationCenter>(other, "_center").Entries.Count == 0 && Field<string>(other, "_historyPath") != path, "independent instances");
             Click("처음부터 다시 시험");
             Check(center.Entries.Count == 0 && grid.Rows.Count == 0 && tray.Sent.Count == 3 && !tray.Visible, "silent reset");
             Click("받은 요청 1건 추가"); New(1);
+            var officePicker = controls.OfType<ComboBox>().Single();
+            Check(officePicker.Items.Count == 17, "all 17 offices selectable");
+            foreach (var office in EducationOfficeCatalog.All.Where(office => office.Code != "gbe"))
+            {
+                officePicker.SelectedItem = office;
+                Check(form.Text.StartsWith(office.Name + " 교데통") && center.Entries.Count == 0
+                    && grid.Rows.Count == 0 && list.Items.Count == 0, "switch clears the former office's simulated entries");
+                Click("받은 요청 1건 추가"); New(1);
+                Click("보낸 요청 → 승인"); New(1);
+                Check(center.Entries.Count == 2 && center.Entries.All(e => e.EducationOfficeCode == office.Code),
+                    "the selected office owns both simulated events");
+            }
             Check(File.Exists(path), "temporary test history");
             form.Close();
         }

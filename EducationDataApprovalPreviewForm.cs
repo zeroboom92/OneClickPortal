@@ -7,7 +7,14 @@ internal sealed class EducationDataApprovalPreviewForm : Form
     private readonly string _historyPath = Path.Combine(Path.GetTempPath(),
         $"OneClickPortal-education-data-preview-{Guid.NewGuid():N}.json");
     private readonly NotificationCenter _center;
-    private readonly EducationOffice _office;
+    private EducationOffice _office;
+    private readonly ComboBox _officePicker = new()
+    {
+        AccessibleName = "시험할 교육청",
+        DisplayMember = nameof(EducationOffice.Name),
+        DropDownStyle = ComboBoxStyle.DropDownList,
+        Width = 140,
+    };
     private readonly List<string> _incomingIds = [];
     private string _outgoingStatus = "대기";
     private readonly Label _source = new() { AutoSize = true };
@@ -23,30 +30,36 @@ internal sealed class EducationDataApprovalPreviewForm : Form
         _center = new NotificationCenter(_historyPath);
         _previewTray.BalloonTipClicked += (_, _) => OpenNotificationCenter();
         _previewTray.Click += (_, _) => OpenNotificationCenter();
-        Text = $"{office.Name} 교데통 내부승인 · 모의 알림 이동 시험";
+        UpdateWindowTitle();
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.White;
         Font = new Font("맑은 고딕", 9F);
         ClientSize = new Size(680, 390);
-        MinimumSize = new Size(580, 370);
+        MinimumSize = new Size(600, 380);
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 6,
+            Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 7,
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 5; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (int i = 0; i < 6; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(layout);
 
         layout.Controls.Add(new Label
         {
-            AutoSize = true, Text = $"모의 알림을 만든 뒤 알림센터에서 누르면, 열려 있는 {office.Name} 교데통 탭에서 해당 목록으로 이동합니다.",
-            Margin = new Padding(3, 0, 3, 12),
+            AutoSize = true, Text = "모의 알림을 누르면 선택한 지역의 기존 교데통 탭에서 해당 목록이 열립니다.",
+            Margin = new Padding(3, 0, 3, 6),
         }, 0, 0);
-        layout.Controls.Add(_source, 0, 1);
+        var officeRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
+        officeRow.Controls.Add(new Label { AutoSize = true, Text = "시험할 교육청", Margin = new Padding(3, 7, 6, 3) });
+        _officePicker.Items.AddRange(EducationOfficeCatalog.All.ToArray());
+        _officePicker.SelectedItem = office;
+        officeRow.Controls.Add(_officePicker);
+        layout.Controls.Add(officeRow, 0, 1);
+        layout.Controls.Add(_source, 0, 2);
         var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        layout.Controls.Add(actions, 0, 2);
+        layout.Controls.Add(actions, 0, 3);
         AddButton(actions, "받은 요청 1건 추가", () =>
         {
             _incomingIds.Add($"sample-incoming-{_incomingIds.Count + 1}");
@@ -56,12 +69,12 @@ internal sealed class EducationDataApprovalPreviewForm : Form
         AddButton(actions, "보낸 요청 → 반려", () => ChangeResult("반려"));
 
         var repeat = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        layout.Controls.Add(repeat, 0, 3);
+        layout.Controls.Add(repeat, 0, 4);
         AddButton(repeat, "같은 데이터 다시 조회", () => Observe());
         AddButton(repeat, "알림센터 열기", OpenNotificationCenter);
         AddButton(repeat, "처음부터 다시 시험", ResetSimulation);
         _summary.Margin = new Padding(3, 10, 3, 5);
-        layout.Controls.Add(_summary, 0, 4);
+        layout.Controls.Add(_summary, 0, 5);
 
         _entries.Dock = DockStyle.Fill;
         _entries.AccessibleName = "모의 알림 내역";
@@ -79,10 +92,19 @@ internal sealed class EducationDataApprovalPreviewForm : Form
         {
             HeaderText = "알림 내역", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
         });
-        layout.Controls.Add(_entries, 0, 5);
+        layout.Controls.Add(_entries, 0, 6);
+        _officePicker.SelectedIndexChanged += (_, _) =>
+        {
+            if (_officePicker.SelectedItem is not EducationOffice selected || _office == selected) return;
+            _office = selected;
+            UpdateWindowTitle();
+            ResetSimulation();
+        };
         AutoScaleDimensions = new SizeF(96F, 96F);
         Observe(initial: true);
     }
+
+    private void UpdateWindowTitle() => Text = $"{_office.Name} 교데통 내부승인 · 모의 알림 이동 시험";
 
     private static void AddButton(FlowLayoutPanel panel, string text, Action action)
     {
@@ -159,6 +181,7 @@ internal sealed class EducationDataApprovalPreviewForm : Form
             || _navigation is not null || IsDisposed || Disposing) return false;
         using var navigation = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         _navigation = navigation;
+        _officePicker.Enabled = false;
         var incoming = entry.Kind == NotificationKind.EducationDataRequest;
         try
         {
@@ -179,7 +202,11 @@ internal sealed class EducationDataApprovalPreviewForm : Form
             if (!IsDisposed && !Disposing) _summary.Text = message;
             throw new InvalidOperationException(message, exception);
         }
-        finally { _navigation = null; }
+        finally
+        {
+            _navigation = null;
+            if (!IsDisposed && !Disposing) _officePicker.Enabled = true;
+        }
     }
 
     protected override void Dispose(bool disposing)
