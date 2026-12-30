@@ -221,7 +221,7 @@ public sealed partial class MainForm : Form
         _trayMenu.Items.Add(_dockMenuItem);
         _notificationMenuItem.Click += (_, _) => OpenNotificationCenter();
         _trayMenu.Items.Add(_notificationMenuItem);
-        _trayMenu.Items.Add("업데이트 내용 보기", null, (_, _) => ShowUpdateAnnouncement(force: true));
+        _trayMenu.Items.Add("종료 공지 보기", null, (_, _) => ShowUpdateAnnouncement(force: true));
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add("완전히 종료", null, (_, _) =>
         {

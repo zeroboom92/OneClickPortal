@@ -9,6 +9,15 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // This dialog-only preview never starts the portal, changes preferences or contacts a server.
+        if (args.Contains("--closure-preview", StringComparer.OrdinalIgnoreCase))
+        {
+            ApplicationConfiguration.Initialize();
+            using var notice = new UpdateAnnouncementForm(showSettingsButton: false) { ShowInTaskbar = true };
+            notice.ShowDialog();
+            return;
+        }
+
         int previewIndex = Array.FindIndex(args, arg => string.Equals(arg, "--education-data-approval-preview", StringComparison.OrdinalIgnoreCase));
         if (previewIndex >= 0)
         {
@@ -87,8 +96,8 @@ internal static class Program
             singleInstance?.StartListening(mainForm.RequestPortalTask);
             mainForm.Shown += async (_, _) =>
             {
-                UsageTelemetry.Start();
                 mainForm.ShowUpdateAnnouncement();
+                UsageTelemetry.Start();
                 await AppUpdater.CheckForUpdatesAsync();
                 if (requestedTask is not null)
                 {

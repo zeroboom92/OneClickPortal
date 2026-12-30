@@ -287,7 +287,7 @@ internal sealed class SettingsForm : Form
 
         var updateNotesLink = new LinkLabel
         {
-            Text = "업데이트 내용 보기",
+            Text = "종료 공지 보기",
             Location = new Point(240, 0),
             AutoSize = true,
             LinkColor = Color.FromArgb(49, 124, 213),

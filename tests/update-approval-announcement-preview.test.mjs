@@ -11,22 +11,24 @@ const run = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 
-test('actual approval announcement renders its native artwork and retains distinct earlier illustrations and history',
+test('the closure notice opens on the full letter and preserves earlier illustrations and history',
   { timeout: 120_000 }, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'oneclick-approval-announcement-preview-'));
     try {
       const project = join(directory, 'Probe.csproj');
       await writeFile(project, `<Project Sdk="Microsoft.NET.Sdk">
-        <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>1.4.9</Version><AssemblyVersion>1.4.9.0</AssemblyVersion><InformationalVersion>1.4.9</InformationalVersion></PropertyGroup>
+        <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Version>1.4.10</Version><AssemblyVersion>1.4.10.0</AssemblyVersion><InformationalVersion>1.4.10</InformationalVersion></PropertyGroup>
         <ItemGroup>${['UpdateAnnouncement.cs', 'UpdateAnnouncementForm.cs', 'UpdateFeaturePreview.cs', 'UpdateHistory.cs', 'UpdateHistoryForm.cs']
-          .map(name => `<Compile Include="${xml(resolve(root, name))}" Link="${name}" />`).join('')}</ItemGroup>
+          .map(name => `<Compile Include="${xml(resolve(root, name))}" Link="${name}" />`).join('')}
+          <EmbeddedResource Include="${xml(resolve(root, 'artwork/서비스종료안내_20261231/서비스종료_공지전문.png'))}" LogicalName="OneClickPortal.ServiceClosure.png" />
+        </ItemGroup>
       </Project>`);
       await writeFile(join(directory, 'Program.cs'), probe);
       const result = await run('dotnet', ['run', '--project', project, '--configuration', 'Release', '--nologo'],
         { timeout: 100_000, maxBuffer: 1024 * 1024 }).catch(error => {
           assert.fail([error.message, error.stdout, error.stderr].filter(Boolean).join('\n'));
         });
-      assert.match(result.stdout, /PASS: native approval artwork, prior illustration variants, exact announcement text, default-off explanation, actual history selection, no preferences or visible windows/);
+      assert.match(result.stdout, /PASS: reviewed closure letter, large text, preserved artwork and history, no preference access/);
     } finally {
       assert.equal(dirname(resolve(directory)), resolve(tmpdir()));
       assert.ok(basename(directory).startsWith('oneclick-approval-announcement-preview-'));
@@ -96,23 +98,27 @@ internal static class Program
         Check(new[] { currentDigest, RenderDigest(jeonbuk), RenderDigest(approval), RenderDigest(chrome), RenderDigest(reports) }.Distinct().Count() == 5,
             "New artwork replaced an earlier illustration or versions no longer select distinct content.");
 
-        using var announcement = new UpdateAnnouncementForm();
-        _ = announcement.Handle;
+        using var announcement = new UpdateAnnouncementForm { Opacity = 0, ShowInTaskbar = false };
+        announcement.Show();
         var controls = Descendants(announcement).ToArray();
-        var title = controls.OfType<Label>().Single(label => label.Text == UpdateAnnouncement.Title);
-        var summary = controls.OfType<Label>().Single(label => label.Text == UpdateAnnouncement.Summary);
-        Check(UpdateAnnouncement.AnnouncementVersion == "1.4.9"
-            && controls.OfType<Label>().Any(label => label.Text == "새로운 업데이트 · v1.4.9")
-            && title.Text == "전국 교데통 내부승인 알림"
-            && summary.Text == "설정에서 소속 교육청을 선택하고 ‘교데통 알림 받기’를 켜세요.\n시험운영 중 문제가 생기면 aa73667250@gmail.com으로 문의해 주세요.",
-            "The actual announcement form does not display the new reviewed version and text.");
-        foreach (var label in new[] { title, summary })
-            Check(label.GetPreferredSize(new Size(label.Width, 0)).Height <= label.Height,
-                "Reviewed announcement text is clipped in the actual form: " + label.Text);
-        Check(announcement.Controls.Cast<Control>().All(control => announcement.ClientRectangle.Contains(control.Bounds)),
-            "The illustration, summary or footer extends beyond the announcement window.");
-        var actualArtwork = controls.OfType<UpdateFeaturePreview>().Single();
-        Check(RenderDigest(actualArtwork) == currentDigest, "The real announcement form uses a different artwork than the reviewed native preview.");
+        var letter = controls.OfType<PictureBox>().Single();
+        var reader = controls.OfType<RichTextBox>().Single();
+        var footer = controls.OfType<FlowLayoutPanel>().Single();
+        Check(announcement.Text == "원클릭업무포털 서비스 종료 안내" && letter.Visible && !reader.Visible
+            && letter.SizeMode == PictureBoxSizeMode.Zoom && letter.Image?.Size == new Size(2048, 3072)
+            && letter.AccessibleDescription == UpdateAnnouncement.FullText,
+            "Expected the approved full closure letter directly at startup.");
+        Check(!letter.Bounds.IntersectsWith(footer.Bounds)
+            && announcement.Controls.Cast<Control>().All(control => announcement.ClientRectangle.Contains(control.Bounds)),
+            "The letter or footer is clipped in the actual window.");
+        var toggle = controls.OfType<Button>().Single(button => button.Text == "큰 글씨");
+        toggle.PerformClick();
+        Check(reader.Visible && reader.ReadOnly && !letter.Visible
+            && reader.Text.ReplaceLineEndings() == UpdateAnnouncement.FullText && toggle.Text == "그림 보기",
+            "The large text view does not match the closure notice.");
+        toggle.PerformClick();
+        Check(letter.Visible && !reader.Visible, "The letter cannot be restored after reading the text.");
+        announcement.Hide();
         Check(controls.OfType<Button>().Any(button => button.Text == "설정 열기")
             && controls.OfType<Button>().Any(button => button.Text == "이전 업데이트 보기"),
             "The announcement lost settings access or the preserved release-history action.");
@@ -128,10 +134,13 @@ internal static class Program
         var historyControls = Descendants(history).ToArray();
         var versions = historyControls.OfType<ListBox>().Single();
         var details = historyControls.OfType<RichTextBox>().Single();
-        Check(versions.Items.Count == 34 && versions.SelectedIndex == 1
-            && ((UpdateRelease)versions.SelectedItem!).Version == "1.4.8"
+        Check(versions.Items.Count == 34 && versions.SelectedIndex == 0
+            && ((UpdateRelease)versions.SelectedItem!).Version == "1.4.9",
+            "Service closure changed the release history or hid the most recent feature release.");
+        versions.SelectedIndex = 1;
+        Check(((UpdateRelease)versions.SelectedItem!).Version == "1.4.8"
             && details.Text.Contains("전북 교데통 내부승인 알림", StringComparison.Ordinal),
-            "The real history window lost prior entries or no longer opens on the preceding release.");
+            "The previous regional release is missing.");
         versions.SelectedIndex = 0;
         Check(details.Text.Contains("v1.4.9", StringComparison.Ordinal)
             && details.Text.Contains(UpdateHistory.Current.Title, StringComparison.Ordinal)
@@ -148,7 +157,7 @@ internal static class Program
         Check(!announcement.Visible && !noSettings.Visible && !history.Visible
             && AppPreferences.Reads == 0 && AppPreferences.Writes == 0 && AppLogger.Errors == 0,
             "The preview test showed a window, read or wrote user preferences, or swallowed a rendering error.");
-        Console.WriteLine("PASS: native approval artwork, prior illustration variants, exact announcement text, default-off explanation, actual history selection, no preferences or visible windows");
+        Console.WriteLine("PASS: reviewed closure letter, large text, preserved artwork and history, no preference access");
     }
 }
 

@@ -121,8 +121,8 @@ internal sealed class UpdateHistoryForm : Form
 
         foreach (var release in UpdateHistory.Releases)
             _versions.Items.Add(release);
-        // Open on the preceding release; the latest remains available in the list.
-        _versions.SelectedIndex = Math.Min(1, _versions.Items.Count - 1);
+        // The service notice itself is not an entry in the release history.
+        if (_versions.Items.Count > 0) _versions.SelectedIndex = 0;
         ActiveControl = _versions;
         AutoScaleDimensions = new SizeF(96F, 96F);
     }

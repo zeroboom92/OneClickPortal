@@ -8,10 +8,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Platforms>AnyCPU</Platforms>
-    <Version>1.4.9</Version>
-    <AssemblyVersion>1.4.9.0</AssemblyVersion>
-    <FileVersion>1.4.9.0</FileVersion>
-    <InformationalVersion>1.4.9</InformationalVersion>
+    <Version>1.4.10</Version>
+    <AssemblyVersion>1.4.10.0</AssemblyVersion>
+    <FileVersion>1.4.10.0</FileVersion>
+    <InformationalVersion>1.4.10</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>assets\OneClickPortal.ico</ApplicationIcon>
     <DefaultItemExcludes>$(DefaultItemExcludes);OneClickPortal-program-source-0.1.5\**;tmp\**</DefaultItemExcludes>
@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <PackageReference Include="Velopack" Version="1.2.0" />
+    <EmbeddedResource Include="artwork\서비스종료안내_20261231\서비스종료_공지전문.png"
+                      LogicalName="OneClickPortal.ServiceClosure.png" />
   </ItemGroup>
 
   <ItemGroup>
