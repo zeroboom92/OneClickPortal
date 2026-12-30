@@ -108,16 +108,33 @@ internal static class Program
             && letter.SizeMode == PictureBoxSizeMode.Zoom && letter.Image?.Size == new Size(2048, 3072)
             && letter.AccessibleDescription == UpdateAnnouncement.FullText,
             "Expected the approved full closure letter directly at startup.");
-        Check(!letter.Bounds.IntersectsWith(footer.Bounds)
-            && announcement.Controls.Cast<Control>().All(control => announcement.ClientRectangle.Contains(control.Bounds)),
-            "The letter or footer is clipped in the actual window.");
+        // WinForms only docks visible controls. Check each page while it is displayed,
+        // including after a resize on a compact desktop and after switching back.
+        void CheckLayout(Control page)
+        {
+            var client = announcement.ClientRectangle;
+            Check(page.Visible && footer.Visible && page.Width > 0 && page.Height > 0
+                && client.Contains(page.Bounds) && client.Contains(footer.Bounds)
+                && !page.Bounds.IntersectsWith(footer.Bounds)
+                && page.Top == 0 && page.Bottom == footer.Top && footer.Bottom == client.Bottom,
+                $"Clipped page or footer: client={client}, {page.GetType().Name}={page.Bounds}, footer={footer.Bounds}");
+            Check(footer.Controls.Cast<Control>().All(c => !c.Visible || footer.ClientRectangle.Contains(c.Bounds)),
+                $"A button is clipped in the notice footer: {footer.ClientRectangle}");
+        }
         var toggle = controls.OfType<Button>().Single(button => button.Text == "큰 글씨");
-        toggle.PerformClick();
-        Check(reader.Visible && reader.ReadOnly && !letter.Visible
-            && reader.Text.ReplaceLineEndings() == UpdateAnnouncement.FullText && toggle.Text == "그림 보기",
-            "The large text view does not match the closure notice.");
-        toggle.PerformClick();
-        Check(letter.Visible && !reader.Visible, "The letter cannot be restored after reading the text.");
+        foreach (var size in new[] { announcement.ClientSize, new Size(600, 625) })
+        {
+            announcement.ClientSize = size;
+            CheckLayout(letter);
+            toggle.PerformClick();
+            Check(reader.Visible && reader.ReadOnly && !letter.Visible
+                && reader.Text.ReplaceLineEndings() == UpdateAnnouncement.FullText && toggle.Text == "그림 보기",
+                "The large text view does not match the closure notice.");
+            CheckLayout(reader);
+            toggle.PerformClick();
+            Check(letter.Visible && !reader.Visible, "The letter cannot be restored after reading the text.");
+            CheckLayout(letter);
+        }
         announcement.Hide();
         Check(controls.OfType<Button>().Any(button => button.Text == "설정 열기")
             && controls.OfType<Button>().Any(button => button.Text == "이전 업데이트 보기"),
